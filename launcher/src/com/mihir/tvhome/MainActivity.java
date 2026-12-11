@@ -125,6 +125,10 @@ public class MainActivity extends Activity {
     private LinearLayout cameraStack;
     private FrameLayout cameraPicture;
     private int cameraSize;
+    private final List<View> cameraChrome=new ArrayList<>();
+    private boolean cameraChromeHidden;
+    private int cameraRevealKey=KeyEvent.KEYCODE_UNKNOWN, cameraLastControl=View.NO_ID;
+    private final Runnable cameraHideChrome=()->{if(cameraSize==2&&cameraVideoOutput&&!cameraCommandBusy&&cameraPanel!=null&&hasWindowFocus())setCameraChrome(false);};
     private boolean cameraCommandBusy;
     private final java.util.concurrent.ExecutorService cameraCommands=java.util.concurrent.Executors.newSingleThreadExecutor();
     private ImouLocalControls localControl;
@@ -915,7 +919,7 @@ public class MainActivity extends Activity {
         v.setClickable(true);
         v.setMaxLines(2);
         v.setOnClickListener(w->action.run());
-        v.setOnFocusChangeListener((w,focused)->styleCameraControl(v,focused));
+        v.setOnFocusChangeListener((w,focused)->{styleCameraControl(v,focused);if(focused){cameraLastControl=v.getId();scheduleCameraChrome();}});
         styleCameraControl(v,false);
         return v;
     }
@@ -955,6 +959,7 @@ public class MainActivity extends Activity {
         cameraSound=getPreferences(MODE_PRIVATE).getBoolean("camera_sound",false);
         cameraVideoOutput=false;
         cameraSize=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("camera_size",0)));
+        cameraChrome.clear();cameraChromeHidden=false;cameraRevealKey=KeyEvent.KEYCODE_UNKNOWN;cameraLastControl=View.NO_ID;
         int width=cameraWindowWidth();
         cameraPanel=new FrameLayout(this);
         cameraPanel.setFocusable(false);
@@ -974,6 +979,7 @@ public class MainActivity extends Activity {
         heading.setText("IMOU   •   Obiektyw "+selectedChannel+"   •   "+(hd?"HD":"SD"));
         heading.setGravity(Gravity.CENTER_VERTICAL);
         stack.addView(heading,new LinearLayout.LayoutParams(-1,dp(22)));
+        cameraChrome.add(heading);
 
         FrameLayout picture=new FrameLayout(this);
         cameraPicture=picture;
@@ -1000,6 +1006,7 @@ public class MainActivity extends Activity {
         cameraActionStatus.setGravity(Gravity.CENTER_VERTICAL);
         cameraActionStatus.setMaxLines(2);
         stack.addView(cameraActionStatus,new LinearLayout.LayoutParams(-1,dp(24)));
+        cameraChrome.add(cameraStatus);cameraChrome.add(cameraActionStatus);
         LinearLayout controls=new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         stack.addView(controls,new LinearLayout.LayoutParams(-1,-2));
@@ -1029,6 +1036,7 @@ public class MainActivity extends Activity {
         LinearLayout second=new LinearLayout(this);
         second.setOrientation(LinearLayout.HORIZONTAL);
         stack.addView(second,new LinearLayout.LayoutParams(-1,-2));
+        cameraChrome.add(controls);cameraChrome.add(second);
         TextView[] ptzButtons={
             cameraControl("◀\nLewo",()->cameraMove(address,-.45f,0)),
             cameraControl("▶\nPrawo",()->cameraMove(address,.45f,0)),
@@ -1101,8 +1109,46 @@ public class MainActivity extends Activity {
         cameraPicture.setLayoutParams(new LinearLayout.LayoutParams(-1,full?0:Math.max(dp(90),(width-dp(12))*9/16),full?1f:0f));
         cameraSizeControl.setText(cameraSize==0?"Powiększ":cameraSize==1?"Pełny\nekran":"Zmniejsz");
         // Preserve the attached video surface/player while resizing. Do not reconnect.
+        cameraPanel.setPadding(full?0:dp(6),full?0:dp(6),full?0:dp(6),full?0:dp(6));
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(full?Color.BLACK:0xF5111720);
+        bg.setCornerRadius(full?0:dp(9));
+        if(!full)bg.setStroke(dp(1),0x99758691);
+        cameraPanel.setBackground(bg);
+        setCameraChrome(true);
         cameraPanel.requestLayout();
         winterView.setRunning(resumed&&winterEnabled&&!full);
+    }
+
+    private void scheduleCameraChrome(){
+        handler.removeCallbacks(cameraHideChrome);
+        if(cameraPanel!=null&&cameraSize==2&&cameraVideoOutput&&!cameraCommandBusy&&!cameraChromeHidden)
+            handler.postDelayed(cameraHideChrome,5500);
+    }
+
+    private void setCameraChrome(boolean show){
+        if(cameraPanel==null)return;
+        handler.removeCallbacks(cameraHideChrome);
+        if(!show&&cameraSize!=2)return;
+        cameraChromeHidden=!show;
+        if(!show){
+            View current=getCurrentFocus();
+            if(current!=null&&cameraPanel.hasFocus())cameraLastControl=current.getId();
+            cameraPanel.setFocusableInTouchMode(true);
+            cameraPanel.requestFocus();
+            for(View view:cameraChrome)view.setVisibility(View.GONE);
+        }else{
+            for(View view:cameraChrome)view.setVisibility(View.VISIBLE);
+            if(cameraPanel.isFocused()){
+                View target=cameraPanel.findViewById(cameraLastControl);
+                if(target==null)target=cameraSizeControl;
+                if(target!=null)target.requestFocus();
+            }
+            cameraPanel.setFocusable(false);
+            cameraPanel.setFocusableInTouchMode(false);
+            scheduleCameraChrome();
+        }
+        cameraPanel.requestLayout();
     }
 
     private interface CameraOperation { String execute(ImouLocalControls control)throws Exception; }
@@ -1112,6 +1158,7 @@ public class MainActivity extends Activity {
         }
         if(cameraPanel==null||cameraCommands.isShutdown())return;
         cameraCommandBusy=true;
+        handler.removeCallbacks(cameraHideChrome);
         final int generation=cameraGeneration;
         cameraActionStatus.setText("Wysyłam polecenie ONVIF…");
         cameraCommands.execute(()->{
@@ -1133,6 +1180,7 @@ public class MainActivity extends Activity {
                 if(generation!=cameraGeneration||cameraPanel==null)return;
                 cameraActionStatus.setText(feedback);
                 Toast.makeText(this,feedback,Toast.LENGTH_LONG).show();
+                scheduleCameraChrome();
             });
         });
     }
@@ -1195,7 +1243,8 @@ public class MainActivity extends Activity {
                         case MediaPlayer.Event.Vout:
                             cameraVideoOutput=voutCount>0;
                             updateCameraDiagnostics(player);
-                            if(cameraVideoOutput)cameraMessage.setVisibility(View.GONE);
+                            if(cameraVideoOutput){cameraMessage.setVisibility(View.GONE);scheduleCameraChrome();}
+                            else setCameraChrome(true);
                             break;
                         case MediaPlayer.Event.ESAdded:
                         case MediaPlayer.Event.ESSelected:
@@ -1206,10 +1255,12 @@ public class MainActivity extends Activity {
                             cameraMessage.setVisibility(View.VISIBLE);
                             cameraMessage.setText("TCP działa, ale odtwarzacz zgłosił błąd RTSP. Sprawdź kanał, hasło lub dekoder.");
                             cameraStatus.setText("TCP: OK • RTSP/VLC: błąd");
+                            setCameraChrome(true);
                             break;
                         case MediaPlayer.Event.EndReached:
                             cameraMessage.setVisibility(View.VISIBLE);
                             cameraMessage.setText("Strumień zakończony. Zamknij i ponownie otwórz Kamery.");
+                            cameraVideoOutput=false;setCameraChrome(true);
                             break;
                     }
                 });
@@ -1253,6 +1304,8 @@ public class MainActivity extends Activity {
 
     private void closeCamera() {
         ++cameraGeneration;
+        handler.removeCallbacks(cameraHideChrome);
+        cameraChromeHidden=false;cameraRevealKey=KeyEvent.KEYCODE_UNKNOWN;
         releaseCameraPlayer();
         if(cameraPanel!=null){
             boolean hadFocus=cameraPanel.hasFocus();
@@ -1261,7 +1314,7 @@ public class MainActivity extends Activity {
             if(hadFocus&&cameraAnchor!=null&&resumed)cameraAnchor.requestFocus();
         }
         cameraMessage=null;cameraStatus=null;cameraActionStatus=null;
-        cameraStack=null;cameraPicture=null;cameraSizeControl=null;
+        cameraStack=null;cameraPicture=null;cameraSizeControl=null;cameraChrome.clear();
         cameraVideoOutput=false;
         if(winterView!=null)winterView.setRunning(resumed&&winterEnabled);
     }
@@ -1559,6 +1612,16 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if(cameraRevealKey!=KeyEvent.KEYCODE_UNKNOWN&&e.getKeyCode()==cameraRevealKey){
+            if(e.getAction()==KeyEvent.ACTION_UP)cameraRevealKey=KeyEvent.KEYCODE_UNKNOWN;
+            return true;
+        }
+        if(cameraPanel!=null&&cameraSize==2&&e.getKeyCode()!=KeyEvent.KEYCODE_BACK&&e.getKeyCode()!=KeyEvent.KEYCODE_MENU){
+            if(cameraChromeHidden&&e.getAction()==KeyEvent.ACTION_DOWN){
+                cameraRevealKey=e.getKeyCode();setCameraChrome(true);return true;
+            }
+            scheduleCameraChrome();
+        }
         if(cameraPanel != null && e.getKeyCode()==KeyEvent.KEYCODE_MENU) {
             if(e.getAction()==KeyEvent.ACTION_UP && cameraSizeControl!=null)cameraSizeControl.performClick();
             return true;
