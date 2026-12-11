@@ -1,4 +1,4 @@
-name: Build TV Home PL APK
+name: Build Matiego SMART TV APK
 
 on:
   workflow_dispatch:
@@ -49,7 +49,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging launcher/build/tvhome.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:)'
       - uses: actions/upload-artifact@v4
         with:
-          name: TV-Home-PL-1.1
+          name: Matiego-SMART-TV-1.1
           path: launcher/build/tvhome.apk
           if-no-files-found: error
           retention-days: 30
