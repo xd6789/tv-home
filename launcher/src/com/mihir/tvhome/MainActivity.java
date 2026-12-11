@@ -433,6 +433,8 @@ public class MainActivity extends Activity {
         List<App> dock = new ArrayList<>();
         for (String p : dockApps) if (byPkg.containsKey(p)) dock.add(byPkg.remove(p));
         byPkg.remove(STOCK_PACKAGE);
+        byPkg.remove("com.limelight");
+        dock.add(actionApp("TV", 0xFF2766A8, this::openMoonlight));
         dock.add(actionApp("Kamery", 0xFF176D73, this::toggleCamera));
         dock.add(actionApp("Fabryczny Home", 0xFF334B85, this::openStockHome));
         List<App> rest = new ArrayList<>(byPkg.values());
@@ -508,7 +510,7 @@ public class MainActivity extends Activity {
             words.setOrientation(LinearLayout.VERTICAL);
             words.setGravity(Gravity.CENTER);
             TextView glyph = text(25, "sans-serif", Color.WHITE);
-            glyph.setText(app.label.equals("Kamery") ? "◉" : "⌂");
+            glyph.setText(app.label.equals("Kamery") ? "◉" : app.label.equals("TV") ? "▣" : "⌂");
             glyph.setGravity(Gravity.CENTER);
             TextView name = text(12, "sans-serif-medium", Color.WHITE);
             name.setText(app.label);
@@ -767,6 +769,23 @@ public class MainActivity extends Activity {
         a.color = color;
         a.action = action;
         return a;
+    }
+
+    private void openMoonlight() {
+        closeCamera();
+        final String pkg = "com.limelight";
+        PackageManager pm = getPackageManager();
+        Intent app = pm.getLeanbackLaunchIntentForPackage(pkg);
+        if (app == null) app = pm.getLaunchIntentForPackage(pkg);
+        if (app != null && launch(app)) return;
+        new AlertDialog.Builder(this)
+            .setTitle("TV • Moonlight")
+            .setMessage("Nie udało się otworzyć Moonlight. Sprawdź, czy aplikacja jest zainstalowana na telewizorze.")
+            .setNegativeButton("Zamknij", null)
+            .setPositiveButton("Sklep Play", (d,w) -> {
+                if (!launch(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id="+pkg))))
+                    Toast.makeText(this, "Otwórz Sklep Play i wyszukaj Moonlight.", Toast.LENGTH_LONG).show();
+            }).show();
     }
 
     private void openStockHome() {
