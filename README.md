@@ -1,5 +1,15 @@
 # tv-home
 
+> **TV Home PL — custom fork (TCL G10 / Android 12)**
+>
+> Start with the GitHub [Actions build](https://github.com/xd6789/tv-home/actions/workflows/build-apk.yml), download the TV-Home-PL artifact, extract tvhome.apk and install it using a trusted local ADB connection (e.g. Bugjaeger). This fork does not require the debloat or stock-launcher disabling instructions below.
+>
+> Test as an ordinary TV app first: `am start -n com.mihir.tvhome/.MainActivity`. The Fabryczny Home tile opens Google TV directly if the firmware allows it. The Kamery tile uses an experimental local RTSP player; long-press OK to configure the address on the TV. Never commit camera addresses containing passwords. Back or leaving the launcher closes the video. Motyw toggles the static winter theme.
+>
+> Only after testing, optionally try `cmd package set-home-activity --user 0 com.mihir.tvhome/.MainActivity` and verify the actual Home handler. To restore the original default, use `cmd package set-home-activity --user 0 com.google.android.apps.tv.launcherx/.home.HomeActivity` (the measured stock component on this TCL). Do not disable either stock launcher or setup packages. If the device rejects choosing a different Home, use TV Home PL as an ordinary app instead.
+>
+> These CI builds are signed with a newly generated test key, not a persistent release key. An update from a different build may require uninstalling TV Home PL first, which removes its local configuration. The Google TV launcher and its data are not affected.
+
 **Make a slow, ad-filled Android TV fast and clean again.** Debloat it over Wi-Fi and give it a
 tiny Apple TV-style home screen with rotating nature wallpapers. You can hand the whole thing to
 Claude Code with one prompt, or do it by hand with the scripts here.
