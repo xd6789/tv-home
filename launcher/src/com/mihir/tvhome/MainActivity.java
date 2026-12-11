@@ -3,6 +3,11 @@ package com.mihir.tvhome;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.net.Uri;
+import android.widget.EditText;
+import android.widget.VideoView;
+import android.widget.Toast;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -73,6 +78,7 @@ public class MainActivity extends Activity {
         Drawable art;
         boolean isBanner;
         int color;
+        Runnable action;
     }
 
     private final Map<String, Integer> colorCache = new HashMap<>();
@@ -100,6 +106,12 @@ public class MainActivity extends Activity {
     private boolean firstShow = true;
     private int packageSeq;
     private PopupWindow inputsPopup;
+    private FrameLayout cameraPanel;
+    private VideoView cameraVideo;
+    private View winterView;
+    private boolean winterEnabled;
+    private static final String STOCK_PACKAGE = "com.google.android.apps.tv.launcherx";
+    private static final String STOCK_ACTIVITY = STOCK_PACKAGE + ".home.HomeActivity";
 
     private final BroadcastReceiver tick = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { updateClock(); updateWifi(); }
@@ -122,6 +134,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        winterEnabled = getPreferences(MODE_PRIVATE).getBoolean("winter_theme", Calendar.getInstance().get(Calendar.MONTH) == Calendar.DECEMBER);
         setContentView(buildUi());
         buildApps();
 
@@ -157,6 +170,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        closeCamera();
         handler.removeCallbacks(rotateWallpaper);
         unregisterReceiver(tick);
         if (inputsPopup != null) inputsPopup.dismiss();
@@ -172,6 +186,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Home pressed while already home: jump back to the first dock app.
+        closeCamera();
         if (inputsPopup != null) inputsPopup.dismiss();
         if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
         scroll.smoothScrollTo(0, 0);
@@ -179,7 +194,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Home has nowhere to go back to; Back from the grid returns to the dock.
+        if (cameraPanel != null) { closeCamera(); return; }
         if (scroll.getScrollY() > 0 && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
     }
 
@@ -194,6 +209,9 @@ public class MainActivity extends Activity {
         wallFront = wallpaperLayer();
         root.addView(wallBack, new FrameLayout.LayoutParams(-1, -1));
         root.addView(wallFront, new FrameLayout.LayoutParams(-1, -1));
+        winterView = new WinterView(this);
+        winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
+        root.addView(winterView, new FrameLayout.LayoutParams(-1, -1));
         // Scrim: darker at the top (clock, pills) and bottom (dock) so text stays readable.
         View scrim = new View(this);
         scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
@@ -257,7 +275,7 @@ public class MainActivity extends Activity {
         bottom.addView(dockRow, new LinearLayout.LayoutParams(-1, -2));
 
         appsLabel = text(11, "sans-serif-medium", 0x99FFFFFF);
-        appsLabel.setText("ALL APPS");
+        appsLabel.setText("WSZYSTKIE APLIKACJE");
         appsLabel.setLetterSpacing(0.22f);
         content.addView(appsLabel, llp(-2, -2, dp(68), dp(8), 0, dp(18)));
 
@@ -301,13 +319,19 @@ public class MainActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setGravity(Gravity.CENTER_VERTICAL);
         right.setClipChildren(false);
-        TextView inputs = pill("Inputs", "⇥");
+        TextView inputs = pill("Źródła", "⇥");
         inputs.setOnClickListener(v -> showInputs(v));
         wifiPill = pill("Wi-Fi", "◉");
         wifiPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_WIFI_SETTINGS)));
-        TextView settings = pill("Settings", "⚙");
+        TextView settings = pill("Ustawienia", "⚙");
         settings.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
-        for (TextView p : new TextView[]{inputs, wifiPill, settings}) {
+        TextView theme = pill("Motyw", "❄");
+        theme.setOnClickListener(v -> {
+            winterEnabled = !winterEnabled;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("winter_theme", winterEnabled).apply();
+            winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
+        });
+        for (TextView p : new TextView[]{inputs, wifiPill, settings, theme}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
         }
@@ -362,6 +386,9 @@ public class MainActivity extends Activity {
 
         List<App> dock = new ArrayList<>();
         for (String p : dockApps) if (byPkg.containsKey(p)) dock.add(byPkg.remove(p));
+        byPkg.remove(STOCK_PACKAGE);
+        dock.add(actionApp("Kamery", 0xFF176D73, this::toggleCamera));
+        dock.add(actionApp("Fabryczny Home", 0xFF334B85, this::openStockHome));
         List<App> rest = new ArrayList<>(byPkg.values());
         Collections.sort(rest, (x, y) -> x.label.compareToIgnoreCase(y.label));
 
@@ -429,7 +456,22 @@ public class MainActivity extends Activity {
 
         ImageView img = new ImageView(this);
         img.setImageDrawable(app.art);
-        if (app.isBanner) {
+        if (app.action != null) {
+            LinearLayout words = new LinearLayout(this);
+            words.setOrientation(LinearLayout.VERTICAL);
+            words.setGravity(Gravity.CENTER);
+            TextView glyph = text(25, "sans-serif", Color.WHITE);
+            glyph.setText(app.label.equals("Kamery") ? "◉" : "⌂");
+            glyph.setGravity(Gravity.CENTER);
+            TextView name = text(12, "sans-serif-medium", Color.WHITE);
+            name.setText(app.label);
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(2);
+            words.addView(glyph);
+            words.addView(name, llp(-1, -2, dp(4), dp(3), dp(4), 0));
+            card.addView(words, new FrameLayout.LayoutParams(-1, -1));
+            if (app.label.equals("Kamery")) card.setOnLongClickListener(v -> { configureCamera(); return true; });
+        } else if (app.isBanner) {
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
         } else {
@@ -458,10 +500,13 @@ public class MainActivity extends Activity {
         label.setAlpha(0f);
         if (!inDock) box.addView(label, llp(-1, -2, 0, dp(10), 0, 0));
 
-        card.setOnClickListener(v -> launch(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-                .setComponent(app.component)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+        card.setOnClickListener(v -> {
+            if (app.action != null) app.action.run();
+            else launch(new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                    .setComponent(app.component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+        });
         card.setOnFocusChangeListener((v, has) -> {
             float s = has ? (inDock ? 1.12f : 1.1f) : 1f;
             v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(14) : 0)
@@ -531,6 +576,142 @@ public class MainActivity extends Activity {
                 : y - (int) (screenH * 0.42f);
         int max = Math.max(0, content.getHeight() - scroll.getHeight());
         scroll.smoothScrollTo(0, Math.max(0, Math.min(target, max)));
+    }
+
+    // ---------------------------------------------------------------- local shortcuts and camera
+    private App actionApp(String label, int color, Runnable action) {
+        App a = new App();
+        a.pkg = "local:" + label;
+        a.label = label;
+        a.color = color;
+        a.action = action;
+        return a;
+    }
+
+    private void openStockHome() {
+        closeCamera();
+        Intent stock = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .setComponent(new ComponentName(STOCK_PACKAGE, STOCK_ACTIVITY))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        if (!launch(stock)) {
+            Toast.makeText(this, "Nie można otworzyć Google TV.", Toast.LENGTH_LONG).show();
+            launch(new Intent(Settings.ACTION_HOME_SETTINGS));
+        }
+    }
+
+    private void configureCamera() {
+        closeCamera();
+        EditText url = new EditText(this);
+        url.setSingleLine(true);
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        url.setHint("rtsp://...");
+        url.setText(getPreferences(MODE_PRIVATE).getString("camera_rtsp", ""));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Kamera Imou")
+                .setMessage("Wpisz lokalny adres RTSP strumienia H.264. Adres jest zapisywany tylko na tym telewizorze. Przytrzymaj OK na kafelku Kamery, aby go zmienić.")
+                .setView(url)
+                .setNegativeButton("Anuluj", null)
+                .setNeutralButton("Usuń adres", (d, w) -> getPreferences(MODE_PRIVATE).edit().remove("camera_rtsp").apply())
+                .setPositiveButton("Zapisz i pokaż", null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String address = url.getText().toString().trim();
+            Uri uri = Uri.parse(address);
+            if (!"rtsp".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
+                url.setError("Wprowadź poprawny adres RTSP");
+                return;
+            }
+            getPreferences(MODE_PRIVATE).edit().putString("camera_rtsp", address).apply();
+            dialog.dismiss();
+            showCamera(address);
+        }));
+        dialog.show();
+    }
+
+    private void toggleCamera() {
+        if (cameraPanel != null) { closeCamera(); return; }
+        String address = getPreferences(MODE_PRIVATE).getString("camera_rtsp", "");
+        if (address.isEmpty()) configureCamera();
+        else showCamera(address);
+    }
+
+    private void showCamera(String address) {
+        closeCamera();
+        int width = Math.min(dp(320), getResources().getDisplayMetrics().widthPixels / 3);
+        cameraPanel = new FrameLayout(this);
+        cameraPanel.setFocusable(false);
+        cameraPanel.setBackgroundColor(0xF0111720);
+        cameraPanel.setPadding(dp(6), dp(6), dp(6), dp(6));
+        LinearLayout stack = new LinearLayout(this);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        cameraPanel.addView(stack, new FrameLayout.LayoutParams(-1, -2));
+        FrameLayout picture = new FrameLayout(this);
+        stack.addView(picture, new LinearLayout.LayoutParams(-1, (width - dp(12)) * 9 / 16));
+        VideoView video = new VideoView(this);
+        cameraVideo = video;
+        video.setFocusable(false);
+        video.setFocusableInTouchMode(false);
+        picture.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        TextView message = text(12, "sans-serif-medium", Color.WHITE);
+        message.setGravity(Gravity.CENTER);
+        message.setBackgroundColor(0xD0111720);
+        message.setText("Łączenie z kamerą…");
+        picture.addView(message, new FrameLayout.LayoutParams(-1, -1));
+        TextView status = text(11, "sans-serif-medium", Color.WHITE);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setText("Imou   ·   Wstecz: zamknij");
+        stack.addView(status, new LinearLayout.LayoutParams(-1, dp(24)));
+        hero.addView(cameraPanel, lp(width, -2, Gravity.TOP | Gravity.END, 0, dp(82), dp(48), 0));
+        cameraPanel.bringToFront();
+        video.setOnPreparedListener(mp -> {
+            if (cameraVideo != video) return;
+            mp.setVolume(0f, 0f);
+            message.setVisibility(View.GONE);
+            status.setText("●  Imou LIVE   ·   Wstecz: zamknij");
+            video.start();
+        });
+        video.setOnErrorListener((mp, what, extra) -> {
+            if (cameraVideo == video) {
+                message.setVisibility(View.VISIBLE);
+                message.setText("Brak obrazu. Sprawdź adres, hasło i H.264.");
+                status.setText("Imou   ·   Przytrzymaj OK: ustawienia");
+                video.stopPlayback();
+            }
+            return true;
+        });
+        video.setOnCompletionListener(mp -> {
+            if (cameraVideo == video) {
+                message.setVisibility(View.VISIBLE);
+                message.setText("Strumień zakończony. Zamknij i otwórz ponownie.");
+            }
+        });
+        try {
+            video.setVideoURI(Uri.parse(address));
+            video.start();
+        } catch (RuntimeException e) {
+            message.setText("Nie udało się otworzyć strumienia RTSP.");
+        }
+        handler.postDelayed(() -> {
+            if (cameraVideo == video && message.isShown() && !video.isPlaying()) {
+                video.stopPlayback();
+                message.setText("Brak połączenia. Sprawdź RTSP lub przytrzymaj OK na kafelku.");
+            }
+        }, 15000);
+    }
+
+    private void closeCamera() {
+        VideoView video = cameraVideo;
+        cameraVideo = null;
+        if (video != null) {
+            video.setOnPreparedListener(null);
+            video.setOnErrorListener(null);
+            video.setOnCompletionListener(null);
+            video.stopPlayback();
+        }
+        if (cameraPanel != null) {
+            hero.removeView(cameraPanel);
+            cameraPanel = null;
+        }
     }
 
     // ---------------------------------------------------------------- inputs
@@ -614,7 +795,7 @@ public class MainActivity extends Activity {
     private void updateClock() {
         Calendar now = Calendar.getInstance();
         int h = now.get(Calendar.HOUR_OF_DAY);
-        greeting.setText(h < 5 ? "GOOD NIGHT" : h < 12 ? "GOOD MORNING" : h < 17 ? "GOOD AFTERNOON" : "GOOD EVENING");
+        greeting.setText(h < 5 ? "DOBREJ NOCY" : h < 17 ? "DZIEŃ DOBRY" : "DOBRY WIECZÓR");
         boolean is24 = android.text.format.DateFormat.is24HourFormat(this);
         clock.setText(new SimpleDateFormat(is24 ? "H:mm" : "h:mm", Locale.getDefault()).format(now.getTime()));
         ampm.setText(is24 ? "" : (h < 12 ? "AM" : "PM"));
@@ -831,6 +1012,63 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** Static seasonal artwork. No animation or network access. */
+    static final class WinterView extends View {
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        WinterView(Context c) { super(c); }
+        private void polygon(Canvas c, int color, float... xy) {
+            paint.setColor(color);
+            paint.setShader(null);
+            path.reset();
+            path.moveTo(xy[0], xy[1]);
+            for (int i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]);
+            path.close();
+            c.drawPath(path, paint);
+        }
+        private void tree(Canvas c, float x, float y, float scale, boolean lit) {
+            c.save();
+            c.translate(x, y);
+            c.scale(scale, scale);
+            paint.setColor(0xFF5C4239);
+            c.drawRect(-5, 65, 5, 108, paint);
+            polygon(c, 0xFF183D3C, 0, 0, -26, 42, -15, 42, -36, 76, -24, 76, -48, 101, 48, 101, 24, 76, 36, 76, 15, 42, 26, 42);
+            polygon(c, 0xFFBDD3DB, 0, 0, -26, 42, 1, 35, 18, 42, 26, 42);
+            polygon(c, 0xFF9FBBC4, -15, 43, -36, 76, -5, 66, 24, 76, 36, 76, 15, 43);
+            if (lit) {
+                paint.setColor(0xFFFFDB90);
+                for (int i = 0; i < 13; i++) {
+                    int yy = 26 + i * 5;
+                    float xx = ((i * 13) % (yy * 3 / 4)) - yy * .375f;
+                    c.drawCircle(xx, yy, 2.2f, paint);
+                }
+                c.drawCircle(0, -3, 5, paint);
+            }
+            c.restore();
+        }
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            c.save();
+            c.scale(getWidth() / 960f, getHeight() / 540f);
+            paint.setShader(new android.graphics.LinearGradient(0, 0, 0, 540, new int[]{0xFF111C38, 0xFF4A7586, 0xFFACC5C7}, null, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, 960, 540, paint);
+            paint.setShader(null);
+            paint.setColor(0xFFE7E8D4);
+            c.drawCircle(650, 118, 47, paint);
+            polygon(c, 0xFF506A83, 0, 320, 155, 140, 320, 312, 455, 122, 641, 315, 800, 176, 960, 315, 960, 540, 0, 540);
+            polygon(c, 0xFFACBFCB, 155, 140, 88, 218, 147, 199, 186, 218, 218, 207);
+            polygon(c, 0xFFACBFCB, 455, 122, 389, 214, 456, 190, 506, 207, 532, 201);
+            polygon(c, 0xFF839DAF, 0, 372, 125, 313, 262, 364, 490, 303, 711, 352, 858, 305, 960, 348, 960, 540, 0, 540);
+            for (int i = 0; i < 14; i++) tree(c, 12 + i * 74, 268 + (i * 17 % 61), .72f + (i % 3) * .19f, i == 9 || i == 2);
+            polygon(c, 0xFFD4E3E6, 0, 420, 160, 391, 340, 438, 570, 405, 740, 448, 960, 406, 960, 540, 0, 540);
+            tree(c, 105, 263, 1.65f, true);
+            tree(c, 875, 254, 1.75f, true);
+            paint.setColor(0xA8FFFFFF);
+            for (int i = 0; i < 110; i++) c.drawCircle((i * 137 + 17) % 960, (i * 71 + 8) % 540, i % 4 == 0 ? 2f : 1f, paint);
+            c.restore();
+        }
     }
 
     /** 16:9 container. */
