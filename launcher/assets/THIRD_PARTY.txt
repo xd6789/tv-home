@@ -1,0 +1,11 @@
+Matiego SMART TV 1.5
+This application uses LibVLC for Android, version 3.7.8, by VideoLAN and contributors,
+under the GNU Lesser General Public License, version 2.1 or later.
+LibVLC is a separate, unmodified shared library. Its source and build instructions:
+https://code.videolan.org/videolan/vlc-android/
+VLC engine source: https://code.videolan.org/videolan/vlc/
+Published Android library: https://central.sonatype.com/artifact/org.videolan.android/libvlc-all/3.7.8
+LGPL: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+This application's own source: https://github.com/xd6789/tv-home
+No restrictions are imposed on modifying/replacing LibVLC or debugging such modifications.
+See also the original launcher LICENSE and wallpaper credits in the source repository.
