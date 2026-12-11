@@ -111,8 +111,9 @@ public class MainActivity extends Activity {
     private PopupWindow inputsPopup;
     private FrameLayout cameraPanel;
     private VideoView cameraVideo;
-    private View winterView;
-    private boolean winterEnabled;
+    private WinterView winterView;
+    private boolean winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled;
+    private boolean resumed;
     private static final String STOCK_PACKAGE = "com.google.android.apps.tv.launcherx";
     private static final String STOCK_ACTIVITY = STOCK_PACKAGE + ".home.HomeActivity";
 
@@ -137,7 +138,13 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-        winterEnabled = getPreferences(MODE_PRIVATE).getBoolean("winter_theme", Calendar.getInstance().get(Calendar.MONTH) == Calendar.DECEMBER);
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        winterEnabled = prefs.getBoolean("winter_theme", Calendar.getInstance().get(Calendar.MONTH) == Calendar.DECEMBER);
+        snowEnabled = prefs.getBoolean("christmas_snow", true);
+        nightEnabled = prefs.getBoolean("christmas_night", true);
+        santaEnabled = prefs.getBoolean("christmas_santa", true);
+        lightsEnabled = prefs.getBoolean("christmas_lights", true);
+        treeEnabled = prefs.getBoolean("christmas_tree", true);
         setContentView(buildUi());
         buildApps();
 
@@ -153,6 +160,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         IntentFilter tf = new IntentFilter(Intent.ACTION_TIME_TICK);
         tf.addAction(Intent.ACTION_TIME_CHANGED);
         tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -167,14 +175,14 @@ public class MainActivity extends Activity {
         // Catch installs/removals that happened while another app was in front.
         if (getPackageManager().getChangedPackages(packageSeq) != null) buildApps();
         if (firstShow) { firstShow = false; playEntrance(); }
-        // New photo on return if the current one has been up for the full interval.
-        if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
-        else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+        applyChristmas();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        winterView.setRunning(false);
         closeCamera();
         handler.removeCallbacks(rotateWallpaper);
         unregisterReceiver(tick);
@@ -215,6 +223,7 @@ public class MainActivity extends Activity {
         root.addView(wallBack, new FrameLayout.LayoutParams(-1, -1));
         root.addView(wallFront, new FrameLayout.LayoutParams(-1, -1));
         winterView = new WinterView(this);
+        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled);
         winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
         root.addView(winterView, new FrameLayout.LayoutParams(-1, -1));
         // Scrim: darker at the top (clock, pills) and bottom (dock) so text stays readable.
@@ -330,12 +339,8 @@ public class MainActivity extends Activity {
         wifiPill.setOnClickListener(v -> launch(new Intent(Settings.ACTION_WIFI_SETTINGS)));
         TextView settings = pill("Ustawienia", "⚙");
         settings.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
-        TextView theme = pill("Motyw", "❄");
-        theme.setOnClickListener(v -> {
-            winterEnabled = !winterEnabled;
-            getPreferences(MODE_PRIVATE).edit().putBoolean("winter_theme", winterEnabled).apply();
-            winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
-        });
+        TextView theme = pill("Święta", "❄");
+        theme.setOnClickListener(v -> showChristmasSettings());
         for (TextView p : new TextView[]{inputs, wifiPill, settings, theme}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
             pills.add(p);
@@ -583,6 +588,54 @@ public class MainActivity extends Activity {
         scroll.smoothScrollTo(0, Math.max(0, Math.min(target, max)));
     }
 
+    // ---------------------------------------------------------------- Christmas settings
+    private void showChristmasSettings() {
+        String[] options = {"Motyw świąteczny", "Padający śnieg", "Tryb nocny (wył. = dzień)",
+                "Latający Mikołaj i renifery", "Kolorowe lampki", "Choinka i prezenty"};
+        boolean[] checked = {winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled};
+        new AlertDialog.Builder(this)
+                .setTitle("Święta • Matiego SMART TV")
+                .setMultiChoiceItems(options, checked, (dialog, which, enabled) -> {
+                    switch (which) {
+                        case 0: winterEnabled = enabled; break;
+                        case 1: snowEnabled = enabled; break;
+                        case 2: nightEnabled = enabled; break;
+                        case 3: santaEnabled = enabled; break;
+                        case 4: lightsEnabled = enabled; break;
+                        case 5: treeEnabled = enabled; break;
+                    }
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putBoolean("winter_theme", winterEnabled)
+                        .putBoolean("christmas_snow", snowEnabled)
+                        .putBoolean("christmas_night", nightEnabled)
+                        .putBoolean("christmas_santa", santaEnabled)
+                        .putBoolean("christmas_lights", lightsEnabled)
+                        .putBoolean("christmas_tree", treeEnabled).apply();
+                    applyChristmas();
+                    updateClock();
+                })
+                .setPositiveButton("Gotowe", null)
+                .show();
+    }
+
+    private void applyChristmas() {
+        if (winterView == null) return;
+        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled);
+        winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
+        winterView.setRunning(resumed && winterEnabled);
+        if (winterEnabled) {
+            handler.removeCallbacks(rotateWallpaper);
+            wallBack.animate().cancel();
+            wallFront.animate().cancel();
+            wallBack.setImageDrawable(null);
+            wallFront.setImageDrawable(null);
+            wallIndex = -1;
+        } else if (resumed) {
+            if (wallIndex < 0 || SystemClock.elapsedRealtime() - wallChangedAt >= WALLPAPER_INTERVAL_MS) nextWallpaper();
+            else scheduleWallpaper(WALLPAPER_INTERVAL_MS - (SystemClock.elapsedRealtime() - wallChangedAt));
+        }
+    }
+
     // ---------------------------------------------------------------- local shortcuts and camera
     private App actionApp(String label, int color, Runnable action) {
         App a = new App();
@@ -800,7 +853,7 @@ public class MainActivity extends Activity {
     private void updateClock() {
         Calendar now = Calendar.getInstance();
         int h = now.get(Calendar.HOUR_OF_DAY);
-        greeting.setText(h < 5 ? "DOBREJ NOCY" : h < 17 ? "DZIEŃ DOBRY" : "DOBRY WIECZÓR");
+        greeting.setText(winterEnabled ? "WESOŁYCH ŚWIĄT!" : h < 5 ? "DOBREJ NOCY" : h < 17 ? "DZIEŃ DOBRY" : "DOBRY WIECZÓR");
         boolean is24 = android.text.format.DateFormat.is24HourFormat(this);
         clock.setText(new SimpleDateFormat(is24 ? "H:mm" : "h:mm", Locale.getDefault()).format(now.getTime()));
         ampm.setText(is24 ? "" : (h < 12 ? "AM" : "PM"));
@@ -858,7 +911,7 @@ public class MainActivity extends Activity {
     /** Decode the next photo off the main thread, then crossfade it in over the current one. */
     private void nextWallpaper() {
         handler.removeCallbacks(rotateWallpaper);
-        if (wallpapers.length == 0) return;
+        if (!resumed || winterEnabled || wallpapers.length == 0) return;
         if (wallIndex < 0) wallIndex = getPreferences(MODE_PRIVATE).getInt("wallpaper", -1);
         wallIndex = (wallIndex + 1) % wallpapers.length;
         getPreferences(MODE_PRIVATE).edit().putInt("wallpaper", wallIndex).apply();
@@ -878,7 +931,7 @@ public class MainActivity extends Activity {
     }
 
     private void showWallpaper(Bitmap bm) {
-        if (bm == null || isDestroyed()) return;
+        if (bm == null || isDestroyed() || winterEnabled) return;
         // Swap roles: the old front becomes the back, the new photo fades in on top.
         ImageView old = wallFront;
         wallFront = wallBack;
@@ -1020,60 +1073,253 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** Static seasonal artwork. No animation or network access. */
+    /** Cached festive landscape and a low-frame-rate, foreground-only animation. */
     static final class WinterView extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         private final android.graphics.Path path = new android.graphics.Path();
-        WinterView(Context c) { super(c); }
-        private void polygon(Canvas c, int color, float... xy) {
-            paint.setColor(color);
-            paint.setShader(null);
-            path.reset();
-            path.moveTo(xy[0], xy[1]);
-            for (int i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]);
-            path.close();
-            c.drawPath(path, paint);
+        private final int[] bulbs = {0xFFFFCF57, 0xFFFA5A54, 0xFF6DE8D0, 0xFF9FB5FF};
+        private final float[] sx = new float[76], sy = new float[76], speed = new float[76], radius = new float[76];
+        private final android.graphics.RectF sceneRect = new android.graphics.RectF(0, 0, 960, 540);
+        private Bitmap scene, sleigh;
+        private boolean snow = true, night = true, santa = true, lights = true, tree = true, running;
+        private long elapsed, lastFrame;
+        WinterView(Context c) {
+            super(c);
+            setFocusable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            java.util.Random random = new java.util.Random(1225);
+            for (int i = 0; i < sx.length; i++) {
+                sx[i] = random.nextFloat() * 960f;
+                sy[i] = random.nextFloat() * 540f;
+                radius[i] = 0.9f + random.nextFloat() * 2.8f;
+                speed[i] = 19f + radius[i] * 11f + random.nextFloat() * 16f;
+            }
         }
-        private void tree(Canvas c, float x, float y, float scale, boolean lit) {
-            c.save();
-            c.translate(x, y);
-            c.scale(scale, scale);
-            paint.setColor(0xFF5C4239);
-            c.drawRect(-5, 65, 5, 108, paint);
-            polygon(c, 0xFF183D3C, 0, 0, -26, 42, -15, 42, -36, 76, -24, 76, -48, 101, 48, 101, 24, 76, 36, 76, 15, 42, 26, 42);
-            polygon(c, 0xFFBDD3DB, 0, 0, -26, 42, 1, 35, 18, 42, 26, 42);
-            polygon(c, 0xFF9FBBC4, -15, 43, -36, 76, -5, 66, 24, 76, 36, 76, 15, 43);
-            if (lit) {
-                paint.setColor(0xFFFFDB90);
-                for (int i = 0; i < 13; i++) {
-                    int yy = 26 + i * 5;
-                    float xx = ((i * 13) % (yy * 3 / 4)) - yy * .375f;
-                    c.drawCircle(xx, yy, 2.2f, paint);
+        void configure(boolean snow, boolean night, boolean santa, boolean lights, boolean tree) {
+            boolean rebuild = this.night != night || this.lights != lights || this.tree != tree;
+            if (santa && !this.santa) elapsed = 0;
+            this.snow = snow; this.night = night; this.santa = santa; this.lights = lights; this.tree = tree;
+            if (rebuild) { if (scene != null) scene.recycle(); scene = null; }
+            invalidate();
+        }
+        void setRunning(boolean value) {
+            running = value;
+            lastFrame = 0;
+            if (value) invalidate();
+        }
+        private void color(int c) { p.setShader(null); p.setStyle(android.graphics.Paint.Style.FILL); p.setColor(c); }
+        private void polygon(Canvas c, int color, float... xy) {
+            color(color); path.reset(); path.moveTo(xy[0], xy[1]);
+            for (int i = 2; i < xy.length; i += 2) path.lineTo(xy[i], xy[i + 1]);
+            path.close(); c.drawPath(path, p);
+        }
+        private void rect(Canvas c, int col, float l, float t, float r, float b) {
+            color(col); c.drawRect(l,t,r,b,p);
+        }
+        private void circle(Canvas c, int col, float x, float y, float r) {
+            color(col); c.drawCircle(x,y,r,p);
+        }
+        private void oval(Canvas c, int col, float l, float t, float r, float b) {
+            color(col); c.drawOval(l,t,r,b,p);
+        }
+        private void round(Canvas c, int col, float l, float t, float r, float b, float rad) {
+            color(col); c.drawRoundRect(l,t,r,b,rad,rad,p);
+        }
+        private void line(Canvas c, int col, float w, float... xy) {
+            color(col); p.setStrokeWidth(w); p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            for (int i = 2; i < xy.length; i += 2) c.drawLine(xy[i-2],xy[i-1],xy[i],xy[i+1],p);
+        }
+        private void star(Canvas c, float x, float y, float r, int col) {
+            color(col); path.reset();
+            for(int i=0;i<10;i++) {
+                double a = -Math.PI/2 + i*Math.PI/5;
+                float rr = (i%2==0?r:r*.44f);
+                float px=x+(float)Math.cos(a)*rr, py=y+(float)Math.sin(a)*rr;
+                if(i==0) path.moveTo(px,py); else path.lineTo(px,py);
+            }
+            path.close(); c.drawPath(path,p);
+        }
+        private void pine(Canvas c, float x, float y, float scale, boolean decorated) {
+            c.save(); c.translate(x,y); c.scale(scale,scale);
+            rect(c,0xFF6E4738,-6,82,6,118);
+            polygon(c,night?0xFF16443E:0xFF1F6652,0,0,-29,46,-18,46,-41,80,-25,80,-49,110,49,110,25,80,41,80,18,46,29,46);
+            polygon(c,0xFFC9DFE5,0,0,-29,46,-3,34,17,43,29,46);
+            polygon(c,0xFFA8CED5,-18,48,-41,80,-9,67,14,76,41,80,20,50);
+            if(decorated) {
+                for(int i=0;i<20;i++) {
+                    int yy=27+i*4; float xx=((i*19)%(yy*3/4))-yy*.375f;
+                    circle(c, i%3==0?0xFFD52940:i%3==1?0xFFF9C75B:0xFFB7DCEB,xx,yy,2.6f);
+                    if(lights) { circle(c,0x36FFE2A0,xx,yy,6.2f); circle(c,bulbs[i%4],xx,yy,1.8f); }
                 }
-                c.drawCircle(0, -3, 5, paint);
+                star(c,0,-2,9,0xFFFFCF58);
             }
             c.restore();
         }
+        private void house(Canvas c, float x, float y, float k, int body) {
+            c.save(); c.translate(x,y); c.scale(k,k);
+            rect(c,body,-33,0,33,50);
+            polygon(c,0xFF74343E,-43,3,0,-38,43,3);
+            polygon(c,0xFFF0F6F4,-44,0,0,-41,44,0,30,0,0,-27,-30,0);
+            rect(c,0xFF8A5150,19,-37,27,-15);
+            rect(c,0xFFE9F2F1,18,-39,28,-34);
+            int window=lights?0xFFFFD88B:(night?0xFF36546C:0xFF95B8CA);
+            round(c,window,-25,12,-9,31,2);
+            round(c,window,9,12,25,31,2);
+            for(int a=-17;a<=17;a+=34) { line(c,0xFF754B41,1.2f,a,13,a,30); line(c,0xFF754B41,1.2f,a-7,22,a+7,22); }
+            round(c,0xFF56352D,-7,26,7,50,2);
+            if(lights) for(int i=0;i<9;i++) circle(c,bulbs[i%4],-31+i*7.7f,4,1.6f);
+            c.restore();
+        }
+        private void gift(Canvas c,float x,float y,float w,float h,int body,int ribbon) {
+            round(c,body,x,y,x+w,y+h,2);
+            rect(c,ribbon,x+w*.42f,y,x+w*.58f,y+h);
+            rect(c,ribbon,x,y+h*.32f,x+w,y+h*.49f);
+            oval(c,ribbon,x+w*.5f-9,y-7,x+w*.5f,y+2);
+            oval(c,ribbon,x+w*.5f,y-7,x+w*.5f+9,y+2);
+        }
+        private Bitmap makeScene() {
+            Bitmap bm=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);
+            Canvas c=new Canvas(bm);
+            color(Color.WHITE);
+            p.setShader(new android.graphics.LinearGradient(0,0,0,540,
+                night?new int[]{0xFF09152D,0xFF20496B,0xFF98B7C7}:new int[]{0xFF468BC9,0xFF99D1E6,0xFFE1EFF4},
+                null,android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0,0,960,540,p); p.setShader(null);
+            if(night) {
+                for(int i=0;i<42;i++) star(c,40+(i*137)%875,25+(i*61)%235,i%7==0?2.8f:1.2f,0xC9FFF1CF);
+                circle(c,0x22F5E9BF,720,128,56);
+                circle(c,0xFFF8EBC4,720,128,38);
+            } else {
+                circle(c,0x30FFF2BC,720,128,64);
+                circle(c,0xFFFFF1BE,720,128,43);
+                for(int i=0;i<3;i++) {
+                    float x=210+i*220,y=96+(i%2)*37;
+                    oval(c,0xA9FFFFFF,x-60,y,x+59,y+18);
+                    oval(c,0xA9FFFFFF,x-32,y-15,x+31,y+16);
+                }
+            }
+            polygon(c,night?0xFF3B5D7C:0xFF83A7C0,0,333,151,154,290,300,430,132,610,320,786,159,960,317,960,540,0,540);
+            polygon(c,0xFFD3E5ED,151,154,90,226,147,204,192,229,211,217);
+            polygon(c,0xFFD3E5ED,430,132,366,217,431,191,475,222,499,209);
+            polygon(c,0xFFD3E5ED,786,159,730,223,787,204,826,227,847,219);
+            polygon(c,night?0xFF7998AD:0xFFC1DCE7,0,373,153,314,285,367,482,304,700,360,845,307,960,350,960,540,0,540);
+            for(int i=0;i<14;i++) pine(c,12+i*74,270+(i*17%61),.65f+(i%3)*.17f,false);
+            color(night?0xFFC0D6E4:0xFFF5FAFB);
+            path.reset(); path.moveTo(0,404); path.cubicTo(240,352,360,455,545,397); path.cubicTo(730,349,845,442,960,390); path.lineTo(960,540); path.lineTo(0,540); path.close(); c.drawPath(path,p);
+            house(c,330,323,0.86f,0xFFA74B4C);
+            house(c,401,342,0.7f,0xFF657D81);
+            house(c,482,316,1.0f,0xFF976246);
+            house(c,566,334,0.78f,0xFFB0524A);
+            pine(c,859,259,1.4f,lights);
+            if(tree) {
+                pine(c,135,176,2.15f,true);
+                gift(c,43,403,46,32,0xFFB8293F,0xFFFFD775);
+                gift(c,96,411,39,26,0xFF206D61,0xFFE7EFD8);
+                gift(c,146,397,54,38,0xFFB52A3C,0xFFFFD775);
+                gift(c,206,415,32,24,0xFF2C6390,0xFFF1D992);
+            }
+            if(lights) {
+                // Warm garland at the top, under the launcher's header.
+                for(int i=0;i<32;i++) {
+                    float x=14+i*30f, y=8+9*(float)Math.sin(i*.48);
+                    if(i>0) line(c,0xFF354D3C,2,x-30,8+9*(float)Math.sin((i-1)*.48),x,y);
+                    circle(c,0x32FFE4A0,x,y+4,7);
+                    oval(c,bulbs[i%4],x-2.7f,y,x+2.7f,y+8);
+                }
+            }
+            return bm;
+        }
+        private void deer(Canvas c,float x,float y) {
+            c.save(); c.translate(x,y);
+            oval(c,0xFFA46A3F,-31,-10,28,12);
+            polygon(c,0xFFB5794A,12,-7,20,-28,36,-27,31,0,18,7);
+            oval(c,0xFFB5794A,24,-33,49,-18);
+            oval(c,0xFFE5B88A,40,-26,52,-18);
+            circle(c,0xFF241E24,41,-29,1.7f); circle(c,0xFFE74A48,51,-24,3.3f);
+            polygon(c,0xFFC08850,25,-30,17,-43,31,-36);
+            line(c,0xFF563B31,2.8f,27,-33,26,-48,18,-55);
+            line(c,0xFF563B31,2.2f,26,-45,35,-52,36,-59);
+            line(c,0xFF563B31,2.2f,34,-35,39,-47,48,-51);
+            line(c,0xFF845032,4.0f,-21,6,-34,24,-22,27);
+            line(c,0xFF845032,4.0f,-10,7,0,22,12,20);
+            line(c,0xFF845032,4.0f,18,5,32,19,45,17);
+            line(c,0xFF845032,3.6f,12,5,17,22,28,25);
+            line(c,0xFFEAC98D,2.5f,-28,-1,-39,-9);
+            line(c,0xFFD82B39,4,23,-12,32,-8);
+            circle(c,0xFFFFCF59,28,-9,3);
+            c.restore();
+        }
+        private Bitmap makeSleigh() {
+            Bitmap bm=Bitmap.createBitmap(345,124,Bitmap.Config.ARGB_8888);
+            Canvas c=new Canvas(bm);
+            c.translate(5,5);
+            // Presents, Santa in a red suit, white beard and pointed cap.
+            round(c,0xFFB88247,4,25,47,78,15);
+            gift(c,8,33,25,28,0xFF24786C,0xFFF3CC68);
+            gift(c,23,23,26,31,0xFF9A2844,0xFFF3CC68);
+            round(c,0xFFD3293B,47,42,99,90,15);
+            rect(c,0xFFFAF5EE,47,70,98,77);
+            rect(c,0xFF382D35,50,66,95,71);
+            rect(c,0xFFFBD571,70,64,78,73);
+            circle(c,0xFFF0B68A,73,30,15);
+            oval(c,0xFFFEFCF3,58,32,89,51);
+            circle(c,0xFF2C2430,80,28,1.6f);
+            polygon(c,0xFFE33D49,54,25,62,7,84,5,94,22,82,20);
+            round(c,0xFFFEFCF3,54,22,87,29,4);
+            circle(c,0xFFFEFCF3,95,22,5.6f);
+            line(c,0xFFD3293B,13,91,48,113,60); circle(c,0xFFFFEEE4,116,61,6);
+            // Curved body and runners.
+            polygon(c,0xFFAD1D35,0,68,110,68,136,51,144,63,131,89,113,101,17,101,0,87);
+            line(c,0xFFFFD36C,3,3,68,111,68,135,53);
+            line(c,0xFFF2C769,4,19,101,17,110,117,110,145,98,151,88);
+            line(c,0xFFF2C769,3,36,99,36,110);
+            line(c,0xFFF2C769,3,112,96,111,110);
+            star(c,61,85,10,0xFFFFD36C);
+            line(c,0xFFE5C18A,1.6f,114,61,194,41,282,37);
+            line(c,0xFFE5C18A,1.6f,139,82,174,61,271,59);
+            deer(c,190,57); deer(c,278,45);
+            return bm;
+        }
         @Override protected void onDraw(Canvas c) {
             super.onDraw(c);
+            if (scene == null) scene=makeScene();
+            long now=SystemClock.uptimeMillis();
+            if(running) {
+                if(lastFrame!=0) elapsed+=Math.min(120,Math.max(0,now-lastFrame));
+                lastFrame=now;
+            }
             c.save();
-            c.scale(getWidth() / 960f, getHeight() / 540f);
-            paint.setShader(new android.graphics.LinearGradient(0, 0, 0, 540, new int[]{0xFF111C38, 0xFF4A7586, 0xFFACC5C7}, null, android.graphics.Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, 960, 540, paint);
-            paint.setShader(null);
-            paint.setColor(0xFFE7E8D4);
-            c.drawCircle(650, 118, 47, paint);
-            polygon(c, 0xFF506A83, 0, 320, 155, 140, 320, 312, 455, 122, 641, 315, 800, 176, 960, 315, 960, 540, 0, 540);
-            polygon(c, 0xFFACBFCB, 155, 140, 88, 218, 147, 199, 186, 218, 218, 207);
-            polygon(c, 0xFFACBFCB, 455, 122, 389, 214, 456, 190, 506, 207, 532, 201);
-            polygon(c, 0xFF839DAF, 0, 372, 125, 313, 262, 364, 490, 303, 711, 352, 858, 305, 960, 348, 960, 540, 0, 540);
-            for (int i = 0; i < 14; i++) tree(c, 12 + i * 74, 268 + (i * 17 % 61), .72f + (i % 3) * .19f, i == 9 || i == 2);
-            polygon(c, 0xFFD4E3E6, 0, 420, 160, 391, 340, 438, 570, 405, 740, 448, 960, 406, 960, 540, 0, 540);
-            tree(c, 105, 263, 1.65f, true);
-            tree(c, 875, 254, 1.75f, true);
-            paint.setColor(0xA8FFFFFF);
-            for (int i = 0; i < 110; i++) c.drawCircle((i * 137 + 17) % 960, (i * 71 + 8) % 540, i % 4 == 0 ? 2f : 1f, paint);
+            c.scale(getWidth()/960f,getHeight()/540f);
+            color(Color.WHITE); c.drawBitmap(scene,null,sceneRect,p);
+            float sec=elapsed/1000f;
+            if(santa) {
+                if(sleigh==null) sleigh=makeSleigh();
+                // First flight appears immediately; then repeats every 18 seconds.
+                float phase=(sec+3.1f)%18f;
+                if(phase<13.0f) {
+                    float x=-345+phase/13f*1330;
+                    float y=107+10*(float)Math.sin(sec*1.1);
+                    for(int i=0;i<8;i++) star(c,x-12-i*13,y+70+(float)Math.sin(i*.7+sec)*10,2.0f+(i%3),0xBBFFE0A0);
+                    color(Color.WHITE); c.drawBitmap(sleigh,x,y,p);
+                }
+            }
+            if(snow) {
+                for(int i=0;i<sx.length;i++) {
+                    float y=(sy[i]+speed[i]*sec)%560-10;
+                    float x=(sx[i]+14*(float)Math.sin(sec*.67+i)+sec*(3+i%3))%980-10;
+                    if(x< -10) x+=980;
+                    int col=night?(radius[i]>2.5f?0xF5FFFFFF:0xB9FFFFFF):(radius[i]>2.5f?0xF5FFFFFF:0xC4E8F7FF);
+                    circle(c,col,x,y,radius[i]);
+                    if(i%11==0) { line(c,col,.85f,x-3.8f,y,x+3.8f,y); line(c,col,.85f,x,y-3.8f,x,y+3.8f); }
+                }
+            }
             c.restore();
+            if(running && (snow||santa) && isShown() && getWindowVisibility()==View.VISIBLE) postInvalidateDelayed(40);
+        }
+        @Override protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            lastFrame=0;
+            if(visibility==View.VISIBLE && running) invalidate();
         }
     }
 
