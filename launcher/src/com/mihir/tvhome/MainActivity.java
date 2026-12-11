@@ -109,6 +109,9 @@ public class MainActivity extends Activity {
     private boolean firstShow = true;
     private int packageSeq;
     private PopupWindow inputsPopup;
+    private LinearLayout homeDock, christmasBar;
+    private TextView christmasAnchor;
+    private final List<TextView> christmasButtons = new ArrayList<>();
     private FrameLayout cameraPanel;
     private VideoView cameraVideo;
     private WinterView winterView;
@@ -183,6 +186,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        hideChristmasBar(false);
         winterView.setRunning(false);
         closeCamera();
         handler.removeCallbacks(rotateWallpaper);
@@ -200,6 +204,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Home pressed while already home: jump back to the first dock app.
+        hideChristmasBar(false);
         closeCamera();
         if (inputsPopup != null) inputsPopup.dismiss();
         if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
@@ -208,6 +213,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (christmasBar != null) { hideChristmasBar(true); return; }
         if (cameraPanel != null) { closeCamera(); return; }
         if (scroll.getScrollY() > 0 && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
     }
@@ -265,6 +271,7 @@ public class MainActivity extends Activity {
         hero.addView(buildHeader(), lp(-1, -2, Gravity.TOP, dp(48), dp(36), dp(48), 0));
 
         LinearLayout bottom = new LinearLayout(this);
+        homeDock = bottom;
         bottom.setOrientation(LinearLayout.VERTICAL);
         bottom.setClipChildren(false);
         bottom.setClipToPadding(false);
@@ -341,6 +348,7 @@ public class MainActivity extends Activity {
         TextView settings = pill("Ustawienia", "⚙");
         settings.setOnClickListener(v -> launch(new Intent(Settings.ACTION_SETTINGS)));
         TextView theme = pill("Święta", "❄");
+        christmasAnchor = theme;
         theme.setOnClickListener(v -> showChristmasSettings());
         for (TextView p : new TextView[]{inputs, wifiPill, settings, theme}) {
             right.addView(p, llp(-2, dp(30), dp(10), 0, 0, 0));
@@ -438,6 +446,7 @@ public class MainActivity extends Activity {
         wireFocus();
 
         if (!dock.isEmpty()) { title.setText(dock.get(0).label); setGlow(dock.get(0).color); }
+        if (christmasBar != null) return;
         View last = lastFocusedId == View.NO_ID ? null : findViewById(lastFocusedId);
         if (last != null) last.requestFocus();
         else if (!dockCards.isEmpty()) dockCards.get(0).requestFocus();
@@ -591,34 +600,115 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- Christmas settings
     private void showChristmasSettings() {
-        String[] options = {"Motyw świąteczny", "Padający śnieg", "Tryb nocny (wył. = dzień)",
-                "Latający Mikołaj i renifery", "Migoczące lampki", "Choinka i prezenty", "Pełna magia świąt (więcej dekoracji i śniegu)"};
-        boolean[] checked = {winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas};
-        new AlertDialog.Builder(this)
-                .setTitle("Święta • Matiego SMART TV")
-                .setMultiChoiceItems(options, checked, (dialog, which, enabled) -> {
-                    switch (which) {
-                        case 0: winterEnabled = enabled; break;
-                        case 1: snowEnabled = enabled; break;
-                        case 2: nightEnabled = enabled; break;
-                        case 3: santaEnabled = enabled; break;
-                        case 4: lightsEnabled = enabled; break;
-                        case 5: treeEnabled = enabled; break;
-                        case 6: extraChristmas = enabled; break;
-                    }
-                    getPreferences(MODE_PRIVATE).edit()
-                        .putBoolean("winter_theme", winterEnabled)
-                        .putBoolean("christmas_snow", snowEnabled)
-                        .putBoolean("christmas_night", nightEnabled)
-                        .putBoolean("christmas_santa", santaEnabled)
-                        .putBoolean("christmas_lights", lightsEnabled)
-                        .putBoolean("christmas_tree", treeEnabled)
-                        .putBoolean("christmas_extra", extraChristmas).apply();
-                    applyChristmas();
-                    updateClock();
-                })
-                .setPositiveButton("Gotowe", null)
-                .show();
+        if (christmasBar != null) { hideChristmasBar(true); return; }
+        if (inputsPopup != null) inputsPopup.dismiss();
+        closeCamera();
+        scroll.scrollTo(0, 0);
+        homeDock.setVisibility(View.INVISIBLE);
+        christmasBar = new LinearLayout(this);
+        christmasBar.setOrientation(LinearLayout.VERTICAL);
+        christmasBar.setPadding(dp(9), dp(6), dp(9), dp(8));
+        christmasBar.setClipChildren(false);
+        christmasBar.setClipToPadding(false);
+        GradientDrawable panelBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xEE203B31, 0xF5101C19});
+        panelBg.setCornerRadius(dp(15));
+        panelBg.setStroke(dp(1), 0xB8E5C47E);
+        christmasBar.setBackground(panelBg);
+        TextView hint = text(11, "sans-serif-medium", 0xFFF2D698);
+        hint.setText("ŚWIĘTA   •   Lewo / prawo: wybierz    OK: zmień    Wstecz: zamknij");
+        hint.setSingleLine(true);
+        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        christmasBar.addView(hint, llp(-1, -2, dp(5), 0, dp(5), dp(5)));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
+        christmasBar.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        christmasButtons.clear();
+        for (int i = 0; i < 8; i++) {
+            final int index = i;
+            TextView control = text(11.5f, "sans-serif-medium", Color.WHITE);
+            control.setId(View.generateViewId());
+            control.setGravity(Gravity.CENTER);
+            control.setPadding(dp(2), dp(3), dp(2), dp(3));
+            control.setMaxLines(3);
+            control.setFocusable(true);
+            control.setClickable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(51), 1f);
+            lp.setMargins(dp(2),0,dp(2),0);
+            row.addView(control,lp);
+            christmasButtons.add(control);
+            control.setOnFocusChangeListener((v, focused) -> refreshChristmasBar());
+            control.setOnClickListener(v -> {
+                if (index == 7) { hideChristmasBar(true); return; }
+                switch (index) {
+                    case 0: winterEnabled = !winterEnabled; break;
+                    case 1: snowEnabled = !snowEnabled; break;
+                    case 2: nightEnabled = !nightEnabled; break;
+                    case 3: santaEnabled = !santaEnabled; break;
+                    case 4: lightsEnabled = !lightsEnabled; break;
+                    case 5: treeEnabled = !treeEnabled; break;
+                    case 6: extraChristmas = !extraChristmas; break;
+                }
+                // Selecting an effect while the theme is off enables its live preview.
+                if (index != 0 && !winterEnabled) winterEnabled = true;
+                saveChristmasSettings();
+                applyChristmas();
+                updateClock();
+                refreshChristmasBar();
+            });
+        }
+        for (int i=0;i<christmasButtons.size();i++) {
+            View button=christmasButtons.get(i);
+            button.setNextFocusLeftId(christmasButtons.get(Math.max(0,i-1)).getId());
+            button.setNextFocusRightId(christmasButtons.get(Math.min(christmasButtons.size()-1,i+1)).getId());
+            button.setNextFocusUpId(button.getId());
+            button.setNextFocusDownId(button.getId());
+            button.setNextFocusForwardId(christmasButtons.get((i+1)%christmasButtons.size()).getId());
+        }
+        hero.addView(christmasBar,lp(-1,-2,Gravity.BOTTOM,dp(35),0,dp(35),dp(18)));
+        refreshChristmasBar();
+        christmasButtons.get(0).requestFocus();
+    }
+
+    private void refreshChristmasBar() {
+        if (christmasBar == null || christmasButtons.size() != 8) return;
+        String[] names={"Święta","Śnieg","Pora","Mikołaj","Lampki","Choinka","Magia świąt","Gotowe"};
+        boolean[] active={winterEnabled,snowEnabled,nightEnabled,santaEnabled,lightsEnabled,treeEnabled,extraChristmas,true};
+        for(int i=0;i<8;i++){
+            TextView v=christmasButtons.get(i);
+            String state=i==2?(nightEnabled?"NOC":"DZIEŃ"):i==7?"ZAMKNIJ":active[i]?"WŁ.":"WYŁ.";
+            v.setText(names[i]+"\n"+state);
+            v.setContentDescription(names[i]+": "+state);
+            GradientDrawable bg=new GradientDrawable();
+            bg.setCornerRadius(dp(9));
+            bg.setColor(v.hasFocus()?0xFFF2D590:active[i]?0xD42F5C45:0xD4353E3A);
+            bg.setStroke(dp(v.hasFocus()?2:1),v.hasFocus()?0xFFFFF3CE:0x548FA896);
+            v.setBackground(bg);
+            v.setTextColor(v.hasFocus()?0xFF182620:active[i]?0xFFFFF4D6:0xFFC5CCC8);
+        }
+    }
+
+    private void hideChristmasBar(boolean restoreFocus) {
+        if (christmasBar == null) return;
+        LinearLayout old=christmasBar;
+        christmasBar=null;
+        christmasButtons.clear();
+        hero.removeView(old);
+        homeDock.setVisibility(View.VISIBLE);
+        if(restoreFocus && christmasAnchor!=null) christmasAnchor.requestFocus();
+    }
+
+    private void saveChristmasSettings() {
+        getPreferences(MODE_PRIVATE).edit()
+            .putBoolean("winter_theme", winterEnabled)
+            .putBoolean("christmas_snow", snowEnabled)
+            .putBoolean("christmas_night", nightEnabled)
+            .putBoolean("christmas_santa", santaEnabled)
+            .putBoolean("christmas_lights", lightsEnabled)
+            .putBoolean("christmas_tree", treeEnabled)
+            .putBoolean("christmas_extra", extraChristmas).apply();
     }
 
     private void applyChristmas() {
@@ -660,7 +750,101 @@ public class MainActivity extends Activity {
         }
     }
 
+    private EditText cameraField(String hint, String initial, int inputType) {
+        EditText field=new EditText(this);
+        field.setSingleLine(true);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        field.setInputType(inputType);
+        field.setHint(hint);
+        field.setText(initial);
+        field.setSelectAllOnFocus(true);
+        return field;
+    }
+
+    private void addCameraPair(LinearLayout form, EditText left, float lw, EditText right, float rw) {
+        LinearLayout row=new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(left,new LinearLayout.LayoutParams(0,-2,lw));
+        row.addView(right,new LinearLayout.LayoutParams(0,-2,rw));
+        form.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    }
+
     private void configureCamera() {
+        closeCamera();
+        String saved=getPreferences(MODE_PRIVATE).getString("camera_rtsp","");
+        Uri previous=Uri.parse(saved);
+        String user="admin", password="", host="", port="554", channel="1";
+        boolean hd=false;
+        if ("rtsp".equalsIgnoreCase(previous.getScheme()) && "/cam/realmonitor".equals(previous.getPath())) {
+            host=previous.getHost()==null?"":previous.getHost();
+            if(previous.getPort()>0) port=String.valueOf(previous.getPort());
+            String credentials=previous.getUserInfo();
+            if(credentials!=null){
+                int separator=credentials.indexOf(':');
+                if(separator>=0){user=credentials.substring(0,separator);password=credentials.substring(separator+1);}
+                else user=credentials;
+            }
+            String savedChannel=previous.getQueryParameter("channel");
+            if(savedChannel!=null)channel=savedChannel;
+            hd="0".equals(previous.getQueryParameter("subtype"));
+        }
+        final int textType=android.text.InputType.TYPE_CLASS_TEXT;
+        final int numberType=android.text.InputType.TYPE_CLASS_NUMBER;
+        EditText ip=cameraField("IP kamery, np. 192.168.0.120",host,textType|android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        EditText portField=cameraField("Port",port,numberType);
+        EditText login=cameraField("Użytkownik",user,textType);
+        EditText pass=cameraField("Hasło urządzenia / Safety Code",password,textType|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText channelField=cameraField("Kanał (1 lub 2)",channel,numberType);
+        android.widget.CheckBox quality=new android.widget.CheckBox(this);
+        quality.setText("HD (większe obciążenie)");
+        quality.setTextSize(12);
+        quality.setChecked(hd);
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18),0,dp(18),dp(4));
+        TextView guide=text(12,"sans-serif",0xFFDCE4E7);
+        guide.setText("IP sprawdź w Imou Life lub routerze. Wpisz lokalne hasło kamery, nie hasło do konta. Możesz użyć klawiatury pilota Google TV na telefonie.");
+        form.addView(guide,llp(-1,-2,0,0,0,dp(4)));
+        addCameraPair(form,ip,3f,portField,1f);
+        addCameraPair(form,login,1f,pass,2.4f);
+        LinearLayout third=new LinearLayout(this);
+        third.setGravity(Gravity.CENTER_VERTICAL);
+        third.addView(channelField,new LinearLayout.LayoutParams(0,-2,1f));
+        third.addView(quality,new LinearLayout.LayoutParams(0,-2,2f));
+        form.addView(third,new LinearLayout.LayoutParams(-1,-2));
+        android.widget.ScrollView scroller=new android.widget.ScrollView(this);
+        scroller.addView(form);
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("Kamera Imou • szybka konfiguracja")
+            .setView(scroller)
+            .setNegativeButton("Anuluj",null)
+            .setNeutralButton("Pełny RTSP",(d,w)->configureCameraUrl())
+            .setPositiveButton("Połącz",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String address=ip.getText().toString().trim();
+            if(!address.matches("[a-zA-Z0-9.-]+") || address.startsWith(".") || address.endsWith(".")){
+                ip.setError("Podaj IP lub nazwę kamery w sieci lokalnej");return;
+            }
+            int portNum, channelNum;
+            try{portNum=Integer.parseInt(portField.getText().toString());if(portNum<1||portNum>65535)throw new NumberFormatException();}
+            catch(NumberFormatException e){portField.setError("Port od 1 do 65535");return;}
+            try{channelNum=Integer.parseInt(channelField.getText().toString());if(channelNum<1||channelNum>64)throw new NumberFormatException();}
+            catch(NumberFormatException e){channelField.setError("Podaj poprawny numer kanału");return;}
+            String u=login.getText().toString().trim(), pw=pass.getText().toString();
+            if(u.isEmpty()){login.setError("Podaj użytkownika");return;}
+            if(pw.isEmpty()){pass.setError("Podaj hasło urządzenia");return;}
+            String rtsp="rtsp://"+Uri.encode(u)+":"+Uri.encode(pw)+"@"+address+":"+portNum+
+                    "/cam/realmonitor?channel="+channelNum+"&subtype="+(quality.isChecked()?0:1);
+            getPreferences(MODE_PRIVATE).edit().putString("camera_rtsp",rtsp).apply();
+            dialog.dismiss();
+            showCamera(rtsp);
+        }));
+        dialog.show();
+        if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        ip.requestFocus();
+    }
+
+    private void configureCameraUrl() {
         closeCamera();
         EditText url = new EditText(this);
         url.setSingleLine(true);
@@ -1068,6 +1252,8 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        // Do not open the inputs popup over the live holiday controls.
+        if (christmasBar != null && e.getKeyCode() == KeyEvent.KEYCODE_MENU) return true;
         // Menu key on the remote opens the Inputs dropdown.
         if (e.getKeyCode() == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_UP && !pills.isEmpty()) {
             showInputs(pills.get(0));
