@@ -120,13 +120,20 @@ final class ImouLocalControls {
                     byte[] buf=new byte[8192];int n;
                     while((n=in.read(buf))!=-1){if(response.size()+n>1024*1024)throw new IOException("Zbyt duża odpowiedź ONVIF.");response.write(buf,0,n);}
                 }
+                // Parse the UTF-8 response as characters, with DTD/entity declarations rejected
+                // before parsing (Android XML providers vary in supported feature flags).
+                String xml=new String(response.toByteArray(),StandardCharsets.UTF_8);
+                if(xml.contains("<!DOCTYPE")||xml.contains("<!ENTITY")||xml.indexOf('\0')>=0)
+                    throw new IOException("Niebezpieczna odpowiedź XML.");
                 DocumentBuilderFactory factory=DocumentBuilderFactory.newInstance();
                 factory.setNamespaceAware(true);
-                factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);
-                factory.setFeature("http://xml.org/sax/features/external-general-entities",false);
-                factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false);
+                try{factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);}catch(Exception ignored){}
+                try{factory.setFeature("http://xml.org/sax/features/external-general-entities",false);}catch(Exception ignored){}
+                try{factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false);}catch(Exception ignored){}
                 factory.setExpandEntityReferences(false);
-                Document doc=factory.newDocumentBuilder().parse(new ByteArrayInputStream(response.toByteArray()));
+                javax.xml.parsers.DocumentBuilder parser=factory.newDocumentBuilder();
+                parser.setEntityResolver((publicId,systemId)->new org.xml.sax.InputSource(new java.io.StringReader("")));
+                Document doc=parser.parse(new org.xml.sax.InputSource(new java.io.StringReader(xml)));
                 if(doc.getElementsByTagNameNS("*","Fault").getLength()>0)throw new IOException("ONVIF: kamera nie przyjęła polecenia.");
                 if(doc.getElementsByTagNameNS("*",action+"Response").getLength()==0)throw new IOException("ONVIF: nieoczekiwana odpowiedź.");
                 return doc;
