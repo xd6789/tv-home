@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
     private final List<View> cameraChrome=new ArrayList<>();
     private boolean cameraChromeHidden;
     private int cameraRevealKey=KeyEvent.KEYCODE_UNKNOWN, cameraLastControl=View.NO_ID;
-    private final Runnable cameraHideChrome=()->{if(cameraSize==2&&cameraVideoOutput&&!cameraCommandBusy&&cameraPanel!=null&&hasWindowFocus())setCameraChrome(false);};
+    private final Runnable cameraHideChrome=this::hideCameraChromeIfIdle;
     private boolean cameraCommandBusy;
     private final java.util.concurrent.ExecutorService cameraCommands=java.util.concurrent.Executors.newSingleThreadExecutor();
     private ImouLocalControls localControl;
@@ -1118,6 +1118,10 @@ public class MainActivity extends Activity {
         setCameraChrome(true);
         cameraPanel.requestLayout();
         winterView.setRunning(resumed&&winterEnabled&&!full);
+    }
+
+    private void hideCameraChromeIfIdle(){
+        if(cameraSize==2&&cameraVideoOutput&&!cameraCommandBusy&&cameraPanel!=null&&hasWindowFocus())setCameraChrome(false);
     }
 
     private void scheduleCameraChrome(){
