@@ -38,17 +38,18 @@ jobs:
           set +o pipefail
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses > /dev/null
           set -o pipefail
-          sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-34" "build-tools;34.0.0"
+          sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
       - name: Build signed test APK (no ADB)
         run: bash launcher/build-and-install.sh --build
       - name: Verify APK signature
         run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose launcher/build/tvhome.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose launcher/build/tvhome.apk
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging launcher/build/tvhome.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|uses-permission:)'
       - uses: actions/upload-artifact@v4
         with:
-          name: TV-Home-PL
+          name: TV-Home-PL-1.1
           path: launcher/build/tvhome.apk
           if-no-files-found: error
           retention-days: 30
