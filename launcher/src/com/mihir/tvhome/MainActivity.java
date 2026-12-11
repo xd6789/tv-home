@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
     private FrameLayout cameraPanel;
     private VideoView cameraVideo;
     private WinterView winterView;
-    private boolean winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled;
+    private boolean winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas;
     private boolean resumed;
     private static final String STOCK_PACKAGE = "com.google.android.apps.tv.launcherx";
     private static final String STOCK_ACTIVITY = STOCK_PACKAGE + ".home.HomeActivity";
@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
         santaEnabled = prefs.getBoolean("christmas_santa", true);
         lightsEnabled = prefs.getBoolean("christmas_lights", true);
         treeEnabled = prefs.getBoolean("christmas_tree", true);
+        extraChristmas = prefs.getBoolean("christmas_extra", true);
         setContentView(buildUi());
         buildApps();
 
@@ -223,7 +224,7 @@ public class MainActivity extends Activity {
         root.addView(wallBack, new FrameLayout.LayoutParams(-1, -1));
         root.addView(wallFront, new FrameLayout.LayoutParams(-1, -1));
         winterView = new WinterView(this);
-        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled);
+        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas);
         winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
         root.addView(winterView, new FrameLayout.LayoutParams(-1, -1));
         // Scrim: darker at the top (clock, pills) and bottom (dock) so text stays readable.
@@ -591,8 +592,8 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- Christmas settings
     private void showChristmasSettings() {
         String[] options = {"Motyw świąteczny", "Padający śnieg", "Tryb nocny (wył. = dzień)",
-                "Latający Mikołaj i renifery", "Kolorowe lampki", "Choinka i prezenty"};
-        boolean[] checked = {winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled};
+                "Latający Mikołaj i renifery", "Migoczące lampki", "Choinka i prezenty", "Pełna magia świąt (więcej dekoracji i śniegu)"};
+        boolean[] checked = {winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas};
         new AlertDialog.Builder(this)
                 .setTitle("Święta • Matiego SMART TV")
                 .setMultiChoiceItems(options, checked, (dialog, which, enabled) -> {
@@ -603,6 +604,7 @@ public class MainActivity extends Activity {
                         case 3: santaEnabled = enabled; break;
                         case 4: lightsEnabled = enabled; break;
                         case 5: treeEnabled = enabled; break;
+                        case 6: extraChristmas = enabled; break;
                     }
                     getPreferences(MODE_PRIVATE).edit()
                         .putBoolean("winter_theme", winterEnabled)
@@ -610,7 +612,8 @@ public class MainActivity extends Activity {
                         .putBoolean("christmas_night", nightEnabled)
                         .putBoolean("christmas_santa", santaEnabled)
                         .putBoolean("christmas_lights", lightsEnabled)
-                        .putBoolean("christmas_tree", treeEnabled).apply();
+                        .putBoolean("christmas_tree", treeEnabled)
+                        .putBoolean("christmas_extra", extraChristmas).apply();
                     applyChristmas();
                     updateClock();
                 })
@@ -620,7 +623,7 @@ public class MainActivity extends Activity {
 
     private void applyChristmas() {
         if (winterView == null) return;
-        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled);
+        winterView.configure(snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas);
         winterView.setVisibility(winterEnabled ? View.VISIBLE : View.GONE);
         winterView.setRunning(resumed && winterEnabled);
         if (winterEnabled) {
@@ -1078,10 +1081,10 @@ public class MainActivity extends Activity {
         private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         private final android.graphics.Path path = new android.graphics.Path();
         private final int[] bulbs = {0xFFFFCF57, 0xFFFA5A54, 0xFF6DE8D0, 0xFF9FB5FF};
-        private final float[] sx = new float[76], sy = new float[76], speed = new float[76], radius = new float[76];
+        private final float[] sx = new float[156], sy = new float[156], speed = new float[156], radius = new float[156];
         private final android.graphics.RectF sceneRect = new android.graphics.RectF(0, 0, 960, 540);
         private Bitmap scene, sleigh;
-        private boolean snow = true, night = true, santa = true, lights = true, tree = true, running;
+        private boolean snow = true, night = true, santa = true, lights = true, tree = true, extra = true, running;
         private long elapsed, lastFrame;
         WinterView(Context c) {
             super(c);
@@ -1091,14 +1094,14 @@ public class MainActivity extends Activity {
             for (int i = 0; i < sx.length; i++) {
                 sx[i] = random.nextFloat() * 960f;
                 sy[i] = random.nextFloat() * 540f;
-                radius[i] = 0.9f + random.nextFloat() * 2.8f;
-                speed[i] = 19f + radius[i] * 11f + random.nextFloat() * 16f;
+                radius[i] = 0.8f + random.nextFloat() * 3.8f;
+                speed[i] = 12f + radius[i] * 7f + random.nextFloat() * 14f;
             }
         }
-        void configure(boolean snow, boolean night, boolean santa, boolean lights, boolean tree) {
-            boolean rebuild = this.night != night || this.lights != lights || this.tree != tree;
+        void configure(boolean snow, boolean night, boolean santa, boolean lights, boolean tree, boolean extra) {
+            boolean rebuild = this.night != night || this.lights != lights || this.tree != tree || this.extra != extra;
             if (santa && !this.santa) elapsed = 0;
-            this.snow = snow; this.night = night; this.santa = santa; this.lights = lights; this.tree = tree;
+            this.snow = snow; this.night = night; this.santa = santa; this.lights = lights; this.tree = tree; this.extra = extra;
             if (rebuild) scene = null;
             invalidate();
         }
@@ -1167,7 +1170,11 @@ public class MainActivity extends Activity {
             round(c,window,9,12,25,31,2);
             for(int a=-17;a<=17;a+=34) { line(c,0xFF754B41,1.2f,a,13,a,30); line(c,0xFF754B41,1.2f,a-7,22,a+7,22); }
             round(c,0xFF56352D,-7,26,7,50,2);
-            if(lights) for(int i=0;i<9;i++) circle(c,bulbs[i%4],-31+i*7.7f,4,1.6f);
+            if(lights) {
+                for(int i=0;i<9;i++) {circle(c,0x3BFFD08A,-31+i*7.7f,4,4);circle(c,bulbs[i%4],-31+i*7.7f,4,1.6f);}
+                goldenGlow(c,-17,23,21,0x39FFBD61); goldenGlow(c,17,23,21,0x39FFBD61);
+            }
+            if(extra) wreath(c,0,12,6);
             c.restore();
         }
         private void gift(Canvas c,float x,float y,float w,float h,int body,int ribbon) {
@@ -1177,18 +1184,113 @@ public class MainActivity extends Activity {
             oval(c,ribbon,x+w*.5f-9,y-7,x+w*.5f,y+2);
             oval(c,ribbon,x+w*.5f,y-7,x+w*.5f+9,y+2);
         }
+        // Hand-painted-style layered decorations; rendered only when settings change.
+        private void goldenGlow(Canvas c, float x, float y, float radius, int center) {
+            color(Color.WHITE);
+            p.setShader(new android.graphics.RadialGradient(x,y,radius,center,0x00FFCB68,android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,radius,p); p.setShader(null);
+        }
+        private void bauble(Canvas c,float x,float y,float r,int col) {
+            circle(c,0x44081316,x+1,y+2,r+1);
+            color(Color.WHITE);
+            p.setShader(new android.graphics.RadialGradient(x-r*.35f,y-r*.4f,r*1.6f,new int[]{0xFFF9E6B4,col,0xFF49202B},null,android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,r,p);p.setShader(null);
+            round(c,0xFFDAB363,x-r*.28f,y-r-2,x+r*.28f,y-r+.4f,1);
+            oval(c,0x9FFFFFFF,x-r*.55f,y-r*.58f,x-r*.08f,y-r*.14f);
+        }
+        private void ribbon(Canvas c,float x,float y,float size) {
+            c.save(); c.translate(x,y); c.scale(size,size);
+            polygon(c,0xFF881D2E,-4,3,-15,28,-6,25,-1,29,5,5);
+            polygon(c,0xFFA8283B,3,3,15,28,6,25,1,29,-5,5);
+            color(0xFFCD3447); path.reset(); path.moveTo(0,0);path.cubicTo(-24,-20,-34,5,-18,8);path.cubicTo(-10,10,-4,5,0,2);path.close();c.drawPath(path,p);
+            color(0xFFE44855); path.reset(); path.moveTo(0,0);path.cubicTo(24,-20,34,5,18,8);path.cubicTo(10,10,4,5,0,2);path.close();c.drawPath(path,p);
+            round(c,0xFFF4AE57,-5,-5,5,5,3);
+            c.restore();
+        }
+        private void wreath(Canvas c,float x,float y,float r) {
+            c.save(); c.translate(x,y);
+            for(int i=0;i<36;i++) {
+                double a=i*Math.PI/18;float xx=(float)Math.cos(a)*r,yy=(float)Math.sin(a)*r;
+                circle(c,0xFF103C2C,xx,yy,r*.31f);
+                circle(c,i%2==0?0xFF28694B:0xFF1E543B,xx-1,yy-1,r*.24f);
+                if(i%5==0) {circle(c,0xFFD53A42,xx,yy,r*.09f);circle(c,0xFFF9A8A0,xx-.8f,yy-.8f,r*.034f);}
+            }
+            ribbon(c,0,r*.8f,r/27f);
+            c.restore();
+        }
+        private void firSprig(Canvas c,float x,float y,float angle,float length) {
+            c.save(); c.translate(x,y); c.rotate(angle);
+            line(c,0xFF31563B,1.8f,0,0,length,0);
+            for(int i=1;i<=8;i++) {
+                float xx=i*length/9f, dy=(9-i)*length/22f+3;
+                line(c,0xFF184C36,2.4f,xx,0,xx-9,dy);
+                line(c,0xFF306B49,1.8f,xx,0,xx-10,-dy);
+                line(c,0xFF72956C,.65f,xx-1,0,xx-8,-dy*.8f);
+            }
+            c.restore();
+        }
+        private void decoratedFir(Canvas c,float x,float y,float k) {
+            c.save(); c.translate(x,y); c.scale(k,k);
+            if(lights) goldenGlow(c,0,97,111,0x48F3BD58);
+            rect(c,0xFF694030,-7,122,7,153);
+            // Many overlapping fir boughs rather than a single triangular silhouette.
+            for(int tier=6;tier>=0;tier--) {
+                float top=tier*14f, w=19+tier*8.6f;
+                polygon(c,0xFF103A2B,0,top,-w,top+49,-w*.58f,top+43,-w*.76f,top+54,0,top+47,w*.76f,top+54,w*.58f,top+43,w,top+49);
+                polygon(c,tier%2==0?0xFF216342:0xFF1B553B,0,top,-w*.88f,top+44,-w*.22f,top+37,0,top+43,w*.80f,top+45);
+                for(int j=0;j<7;j++) {float xx=(j-3)*w*.22f;line(c,0xFF33764B,1.2f,xx,top+28,xx-4,top+40);}
+            }
+            for(int row=0;row<5;row++) {
+                float yy=30+row*23,w=20+row*10;
+                color(0xFFDDB66A);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeWidth(1.7f);
+                path.reset();path.moveTo(-w,yy);path.quadTo(0,yy+22,w,yy+1);c.drawPath(path,p);p.setStyle(android.graphics.Paint.Style.FILL);
+                for(int j=0;j<7;j++){float xx=-w+j*w/3f;float yb=yy+12*(1-(xx*xx)/(w*w));circle(c,0xFFFFDB7F,xx,yb,1.25f);}
+            }
+            int[] colors={0xFFD33145,0xFFDEAC46,0xFFAD1D30,0xFF448B73,0xFFD8B67A};
+            for(int i=0;i<39;i++) {
+                float yy=22+(i*19)%120,w=yy*.43f;
+                float xx=((i*43)%101/100f*2-1)*w;
+                bauble(c,xx,yy,2.8f+(i%3)*.65f,colors[i%colors.length]);
+            }
+            for(int i=0;i<4;i++){float yy=53+i*23; ribbon(c,(i%2==0?-1:1)*yy*.24f,yy,.46f);}
+            if(lights) for(int i=0;i<55;i++){
+                float yy=17+(i*17)%125,w=yy*.41f, xx=((i*29)%101/100f*2-1)*w;
+                circle(c,0x39FFDD79,xx,yy,4);circle(c,bulbs[i%4],xx,yy,1.55f);
+            }
+            if(lights) goldenGlow(c,0,-1,25,0x74FFD36C);
+            star(c,0,-2,12,0xFFFFD36C);star(c,0,-2,6,0xFFFFF1C0);
+            c.restore();
+        }
+        private void candyCane(Canvas c,float x,float y,float scale) {
+            c.save();c.translate(x,y);c.scale(scale,scale);
+            color(0xFFFDF3E6);p.setStyle(android.graphics.Paint.Style.STROKE);p.setStrokeWidth(7);p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            path.reset();path.moveTo(8,43);path.lineTo(8,10);path.cubicTo(8,-6,-12,-6,-12,9);c.drawPath(path,p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            for(int i=0;i<4;i++)polygon(c,0xFFC52A3C,4,13+i*8,12,17+i*8,12,21+i*8,4,17+i*8);
+            line(c,0xFFC52A3C,4,-10,1,-4,-1);line(c,0xFFC52A3C,4,3,0,6,4);
+            c.restore();
+        }
+        private void lantern(Canvas c,float x,float y) {
+            if(lights)goldenGlow(c,x,y-10,32,0x65FFC36C);
+            line(c,0xFF343E39,3,x,y+34,x,y-20);
+            round(c,0xFF263B38,x-9,y-21,x+9,y,2);
+            rect(c,lights?0xFFFFD68A:0xFF8AABB1,x-5,y-17,x+5,y-4);
+            polygon(c,0xFF31493E,x-11,y-21,x,y-31,x+11,y-21);
+            rect(c,0xFF283D39,x-7,y,x+7,y+3);
+        }
         private Bitmap makeScene() {
             Bitmap bm=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);
             Canvas c=new Canvas(bm);
             color(Color.WHITE);
             p.setShader(new android.graphics.LinearGradient(0,0,0,540,
-                night?new int[]{0xFF09152D,0xFF20496B,0xFF98B7C7}:new int[]{0xFF468BC9,0xFF99D1E6,0xFFE1EFF4},
+                night?new int[]{0xFF081C2A,0xFF174745,0xFF739696}:new int[]{0xFF5BA9D4,0xFFC1E3E9,0xFFF4D8B1},
                 null,android.graphics.Shader.TileMode.CLAMP));
             c.drawRect(0,0,960,540,p); p.setShader(null);
             if(night) {
                 for(int i=0;i<42;i++) star(c,40+(i*137)%875,25+(i*61)%235,i%7==0?2.8f:1.2f,0xC9FFF1CF);
-                circle(c,0x22F5E9BF,720,128,56);
+                goldenGlow(c,720,128,112,0x4AFBE1A3);
                 circle(c,0xFFF8EBC4,720,128,38);
+                circle(c,0x15B8A999,709,117,9); circle(c,0x15B8A999,733,139,7);
             } else {
                 circle(c,0x30FFF2BC,720,128,64);
                 circle(c,0xFFFFF1BE,720,128,43);
@@ -1206,24 +1308,43 @@ public class MainActivity extends Activity {
             for(int i=0;i<14;i++) pine(c,12+i*74,270+(i*17%61),.65f+(i%3)*.17f,false);
             color(night?0xFFC0D6E4:0xFFF5FAFB);
             path.reset(); path.moveTo(0,404); path.cubicTo(240,352,360,455,545,397); path.cubicTo(730,349,845,442,960,390); path.lineTo(960,540); path.lineTo(0,540); path.close(); c.drawPath(path,p);
-            house(c,330,323,0.86f,0xFFA74B4C);
-            house(c,401,342,0.7f,0xFF657D81);
-            house(c,482,316,1.0f,0xFF976246);
-            house(c,566,334,0.78f,0xFFB0524A);
+            house(c,311,316,.93f,0xFFAA4540);
+            house(c,391,340,.78f,0xFF517864);
+            house(c,474,312,1.13f,0xFFB36B4D);
+            house(c,574,334,.84f,0xFFAC4841);
+            house(c,669,315,1.05f,0xFF416B57);
             pine(c,859,259,1.4f,false);
+            if(extra) {
+                // A decorated village square, warm lanterns and a snow-covered path.
+                lantern(c,259,376); lantern(c,630,381); lantern(c,763,392);
+                if(lights) {
+                    for(int i=0;i<11;i++){float x=296+i*37,y=298+15*(float)Math.sin(i*.62);circle(c,0x38FFD77A,x,y,6);circle(c,bulbs[i%4],x,y,1.8f);}
+                }
+                // Evergreen garlands frame the screen, keeping the center clear.
+                for(int i=0;i<20;i++) {float x=22+i*49;firSprig(c,x,17,20,45);firSprig(c,x,15,158,43);}
+                for(int i=0;i<8;i++){float y=40+i*28;firSprig(c,12,y,63,38);firSprig(c,948,y,117,38);}
+                for(int i=0;i<6;i++) {float x=38+i*177;line(c,0xFFD7B461,1.3f,x,7,x,48+i%2*13);bauble(c,x,54+i%2*13,8,i%2==0?0xFFBA2638:0xFFCE9A43);}
+                ribbon(c,48,20,.85f);ribbon(c,912,20,.85f);
+                wreath(c,861,192,27);
+            }
             if(tree) {
-                pine(c,135,176,2.15f,true);
-                gift(c,43,403,46,32,0xFFB8293F,0xFFFFD775);
-                gift(c,96,411,39,26,0xFF206D61,0xFFE7EFD8);
-                gift(c,146,397,54,38,0xFFB52A3C,0xFFFFD775);
-                gift(c,206,415,32,24,0xFF2C6390,0xFFF1D992);
+                decoratedFir(c,148,114,2.07f);
+                gift(c,25,389,48,40,0xFFAD1B31,0xFFF4D27D);
+                gift(c,74,411,39,29,0xFF276D4E,0xFFEBCC80);
+                gift(c,112,401,53,43,0xFFD02C3B,0xFFFFDA82);
+                gift(c,166,408,48,35,0xFF2D664E,0xFFF2D68A);
+                gift(c,215,390,37,44,0xFFB9263A,0xFFE5C26D);
+                if(extra) {
+                    gift(c,51,433,61,24,0xFFBE384A,0xFFFFD775);
+                    gift(c,180,437,56,25,0xFFB28A43,0xFFF6E5B1);
+                    candyCane(c,31,365,.9f);candyCane(c,250,366,.9f);
+                }
             }
             if(lights) {
-                // Warm garland at the top, under the launcher's header.
                 for(int i=0;i<32;i++) {
-                    float x=14+i*30f, y=8+9*(float)Math.sin(i*.48);
-                    if(i>0) line(c,0xFF354D3C,2,x-30,8+9*(float)Math.sin((i-1)*.48),x,y);
-                    circle(c,0x32FFE4A0,x,y+4,7);
+                    float x=14+i*30f, y=19+9*(float)Math.sin(i*.48);
+                    if(i>0) line(c,0xFF284C35,1.4f,x-30,19+9*(float)Math.sin((i-1)*.48),x,y);
+                    circle(c,0x24FFE4A0,x,y+4,7);
                     oval(c,bulbs[i%4],x-2.7f,y,x+2.7f,y+8);
                 }
             }
@@ -1294,27 +1415,51 @@ public class MainActivity extends Activity {
             float sec=elapsed/1000f;
             if(santa) {
                 if(sleigh==null) sleigh=makeSleigh();
-                // First flight appears immediately; then repeats every 18 seconds.
-                float phase=(sec+3.1f)%18f;
-                if(phase<13.0f) {
-                    float x=-345+phase/13f*1330;
-                    float y=107+10*(float)Math.sin(sec*1.1);
-                    for(int i=0;i<8;i++) star(c,x-12-i*13,y+70+(float)Math.sin(i*.7+sec)*10,2.0f+(i%3),0xBBFFE0A0);
-                    color(Color.WHITE); c.drawBitmap(sleigh,x,y,p);
+                // More visible, frequent flights with a golden trail; keep clear of the dock.
+                float flight=extra?9.5f:12f, cycle=extra?13f:17f, k=extra?1.27f:1.04f;
+                float phase=(sec+3.3f)%cycle;
+                if(phase<flight) {
+                    float x=-345*k+phase/flight*(960+345*k+35);
+                    float y=104+13*(float)Math.sin(sec*.93);
+                    for(int i=0;i<(extra?17:8);i++) {
+                        float a=1f-i/(extra?18f:9f);
+                        star(c,x-9-i*11,y+77+(float)Math.sin(i*.71+sec)*15,1.4f+(i%3)*a,((int)(175*a)<<24)|0xFFE1A0);
+                    }
+                    c.save(); c.translate(x,y);c.scale(k,k);
+                    color(Color.WHITE); c.drawBitmap(sleigh,0,0,p); c.restore();
+                }
+            }
+            if(lights) {
+                // Gentle individual twinkles; never flash the entire background.
+                for(int i=0;i<32;i++){
+                    float x=14+i*30f,y=23+9*(float)Math.sin(i*.48);
+                    float pulse=(float)(.5+.5*Math.sin(sec*1.4+i*1.27));
+                    int alpha=24+(int)(70*pulse);
+                    circle(c,(alpha<<24)|0xFFD18A,x,y,6+pulse*3);
+                    circle(c,((110+(int)(125*pulse))<<24)|(bulbs[i%4]&0xFFFFFF),x,y,2.0f+pulse*.9f);
+                }
+                if(tree) for(int i=0;i<24;i++){
+                    float yy=17+(i*17)%125,w=yy*.41f,xx=((i*29)%101/100f*2-1)*w;
+                    float pulse=(float)(.5+.5*Math.sin(sec*1.1+i*.87));
+                    circle(c,((int)(24+66*pulse)<<24)|0xFFD36A,148+xx*2.07f,114+yy*2.07f,4+3*pulse);
+                    circle(c,((int)(125+115*pulse)<<24)|(bulbs[i%4]&0xFFFFFF),148+xx*2.07f,114+yy*2.07f,2.1f+pulse);
                 }
             }
             if(snow) {
-                for(int i=0;i<sx.length;i++) {
+                for(int i=0;i<(extra?sx.length:76);i++) {
                     float y=(sy[i]+speed[i]*sec)%560-10;
                     float x=(sx[i]+14*(float)Math.sin(sec*.67+i)+sec*(3+i%3))%980-10;
                     if(x< -10) x+=980;
                     int col=night?(radius[i]>2.5f?0xF5FFFFFF:0xB9FFFFFF):(radius[i]>2.5f?0xF5FFFFFF:0xC4E8F7FF);
                     circle(c,col,x,y,radius[i]);
-                    if(i%11==0) { line(c,col,.85f,x-3.8f,y,x+3.8f,y); line(c,col,.85f,x,y-3.8f,x,y+3.8f); }
+                    if(i%9==0) {
+                        float r=radius[i]+2;
+                        for(int arm=0;arm<3;arm++){double angle=arm*Math.PI/3;float dx=(float)Math.cos(angle)*r,dy=(float)Math.sin(angle)*r;line(c,col,.75f,x-dx,y-dy,x+dx,y+dy);}
+                    }
                 }
             }
             c.restore();
-            if(running && (snow||santa) && isShown() && getWindowVisibility()==View.VISIBLE) postInvalidateDelayed(40);
+            if(running && (snow||santa||lights) && isShown() && getWindowVisibility()==View.VISIBLE) postInvalidateDelayed(snow||santa?40:100);
         }
         @Override protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
