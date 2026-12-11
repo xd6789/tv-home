@@ -21,7 +21,7 @@
     </queries>
 
     <application
-        android:label="TV Home PL"
+        android:label="Matiego SMART TV"
         android:icon="@drawable/ic_home"
         android:banner="@drawable/ic_home"
         android:allowBackup="false"
