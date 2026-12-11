@@ -1099,7 +1099,7 @@ public class MainActivity extends Activity {
             boolean rebuild = this.night != night || this.lights != lights || this.tree != tree;
             if (santa && !this.santa) elapsed = 0;
             this.snow = snow; this.night = night; this.santa = santa; this.lights = lights; this.tree = tree;
-            if (rebuild) { if (scene != null) scene.recycle(); scene = null; }
+            if (rebuild) scene = null;
             invalidate();
         }
         void setRunning(boolean value) {
@@ -1210,7 +1210,7 @@ public class MainActivity extends Activity {
             house(c,401,342,0.7f,0xFF657D81);
             house(c,482,316,1.0f,0xFF976246);
             house(c,566,334,0.78f,0xFFB0524A);
-            pine(c,859,259,1.4f,lights);
+            pine(c,859,259,1.4f,false);
             if(tree) {
                 pine(c,135,176,2.15f,true);
                 gift(c,43,403,46,32,0xFFB8293F,0xFFFFD775);
