@@ -121,7 +121,14 @@ public class MainActivity extends Activity {
     private LibVLC cameraEngine;
     private MediaPlayer cameraPlayer;
     private VLCVideoLayout cameraLayout;
-    private TextView cameraMessage, cameraStatus;
+    private TextView cameraMessage, cameraStatus, cameraActionStatus, cameraSizeControl;
+    private LinearLayout cameraStack;
+    private FrameLayout cameraPicture;
+    private int cameraSize;
+    private boolean cameraCommandBusy;
+    private final java.util.concurrent.ExecutorService cameraCommands=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private ImouLocalControls localControl;
+    private String localAuthority;
     private int cameraGeneration;
     private boolean cameraVideoOutput, cameraSoftware, cameraSound;
     private View cameraAnchor;
@@ -207,6 +214,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cameraCommands.shutdown();
         unregisterReceiver(packages);
         super.onDestroy();
     }
@@ -225,7 +233,11 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (christmasBar != null) { hideChristmasBar(true); return; }
-        if (cameraPanel != null) { closeCamera(); return; }
+        if (cameraPanel != null) {
+            if(cameraSize>0){ cameraSize=0; getPreferences(MODE_PRIVATE).edit().putInt("camera_size",0).apply(); resizeCamera(); }
+            else closeCamera();
+            return;
+        }
         if (scroll.getScrollY() > 0 && !dockCards.isEmpty()) dockCards.get(0).requestFocus();
     }
 
@@ -942,7 +954,8 @@ public class MainActivity extends Activity {
         cameraSoftware=getPreferences(MODE_PRIVATE).getBoolean("camera_software",false);
         cameraSound=getPreferences(MODE_PRIVATE).getBoolean("camera_sound",false);
         cameraVideoOutput=false;
-        int width=Math.min(dp(370),getResources().getDisplayMetrics().widthPixels*36/100);
+        cameraSize=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("camera_size",0)));
+        int width=cameraWindowWidth();
         cameraPanel=new FrameLayout(this);
         cameraPanel.setFocusable(false);
         cameraPanel.setPadding(dp(6),dp(6),dp(6),dp(6));
@@ -950,6 +963,7 @@ public class MainActivity extends Activity {
         panel.setColor(0xF5111720);panel.setCornerRadius(dp(9));panel.setStroke(dp(1),0x99758691);
         cameraPanel.setBackground(panel);
         LinearLayout stack=new LinearLayout(this);
+        cameraStack=stack;
         stack.setOrientation(LinearLayout.VERTICAL);
         cameraPanel.addView(stack,new FrameLayout.LayoutParams(-1,-2));
         String channel=uri.getQueryParameter("channel");
@@ -962,6 +976,7 @@ public class MainActivity extends Activity {
         stack.addView(heading,new LinearLayout.LayoutParams(-1,dp(22)));
 
         FrameLayout picture=new FrameLayout(this);
+        cameraPicture=picture;
         picture.setBackgroundColor(Color.BLACK);
         stack.addView(picture,new LinearLayout.LayoutParams(-1,(width-dp(12))*9/16));
         VLCVideoLayout video=new VLCVideoLayout(this);
@@ -979,7 +994,12 @@ public class MainActivity extends Activity {
         cameraStatus.setGravity(Gravity.CENTER_VERTICAL);
         cameraStatus.setMaxLines(2);
         cameraStatus.setText("TCP: sprawdzanie • RTSP/TCP");
-        stack.addView(cameraStatus,new LinearLayout.LayoutParams(-1,dp(31)));
+        stack.addView(cameraStatus,new LinearLayout.LayoutParams(-1,dp(29)));
+        cameraActionStatus=text(10,"sans-serif",0xFFF2D698);
+        cameraActionStatus.setText("Sterowanie lokalne • obiektyw ruchomy 1");
+        cameraActionStatus.setGravity(Gravity.CENTER_VERTICAL);
+        cameraActionStatus.setMaxLines(2);
+        stack.addView(cameraActionStatus,new LinearLayout.LayoutParams(-1,dp(24)));
         LinearLayout controls=new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         stack.addView(controls,new LinearLayout.LayoutParams(-1,-2));
@@ -999,19 +1019,35 @@ public class MainActivity extends Activity {
             View focused=getCurrentFocus();
             if(focused instanceof TextView)((TextView)focused).setText(cameraSound?"Dźwięk\nWŁ.":"Dźwięk\nWYŁ.");
         });
-        TextView retry=cameraControl("Połącz\nponownie",()->showCamera(address,4));
+        cameraSizeControl=cameraControl("Powiększ",()->{
+            cameraSize=(cameraSize+1)%3;
+            getPreferences(MODE_PRIVATE).edit().putInt("camera_size",cameraSize).apply();
+            resizeCamera();
+        });
         TextView exit=cameraControl("Zamknij\n×",()->closeCamera());
-        TextView[] buttons={lens,quality,decoder,sound,retry,exit};
+        TextView[] buttons={lens,quality,decoder,sound,cameraSizeControl,exit};
+        LinearLayout second=new LinearLayout(this);
+        second.setOrientation(LinearLayout.HORIZONTAL);
+        stack.addView(second,new LinearLayout.LayoutParams(-1,-2));
+        TextView[] ptzButtons={
+            cameraControl("◀\nLewo",()->cameraMove(address,-.45f,0)),
+            cameraControl("▶\nPrawo",()->cameraMove(address,.45f,0)),
+            cameraControl("▲\nGóra",()->cameraMove(address,0,.4f)),
+            cameraControl("▼\nDół",()->cameraMove(address,0,-.4f)),
+            cameraControl("Syrena",()->sirenDialog(address)),
+            cameraControl("Reflektor",()->lightDialog(address))
+        };
+        addCameraControlRow(controls,buttons);
+        addCameraControlRow(second,ptzButtons);
         for(int i=0;i<buttons.length;i++){
-            TextView v=buttons[i];
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(38),1f);
-            params.setMargins(dp(1),0,dp(1),0);controls.addView(v,params);
-            v.setNextFocusLeftId(buttons[Math.max(0,i-1)].getId());
-            v.setNextFocusRightId(buttons[Math.min(buttons.length-1,i+1)].getId());
-            v.setNextFocusUpId(v.getId());v.setNextFocusDownId(v.getId());
+            buttons[i].setNextFocusUpId(buttons[i].getId());
+            buttons[i].setNextFocusDownId(ptzButtons[i].getId());
+            ptzButtons[i].setNextFocusUpId(buttons[i].getId());
+            ptzButtons[i].setNextFocusDownId(ptzButtons[i].getId());
         }
         hero.addView(cameraPanel,lp(width,-2,Gravity.TOP|Gravity.END,0,dp(76),dp(48),0));
         cameraPanel.bringToFront();
+        resizeCamera();
         buttons[Math.max(0,Math.min(focusIndex,buttons.length-1))].requestFocus();
 
         final String host=uri.getHost();
@@ -1034,6 +1070,97 @@ public class MainActivity extends Activity {
                 startVlc(address,generation);
             });
         },"camera-port-test").start();
+    }
+
+    private void addCameraControlRow(LinearLayout row,TextView[] buttons){
+        for(int i=0;i<buttons.length;i++){
+            TextView v=buttons[i];
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(35),1f);
+            params.setMargins(dp(1),dp(2),dp(1),0);
+            row.addView(v,params);
+            v.setNextFocusLeftId(buttons[Math.max(0,i-1)].getId());
+            v.setNextFocusRightId(buttons[Math.min(buttons.length-1,i+1)].getId());
+        }
+    }
+
+    private int cameraWindowWidth(){
+        int width=getResources().getDisplayMetrics().widthPixels;
+        int height=getResources().getDisplayMetrics().heightPixels;
+        if(cameraSize==2)return width;
+        if(cameraSize==1)return Math.max(width*36/100,Math.min(width*61/100,(height-dp(214))*16/9));
+        return Math.min(dp(370),width*36/100);
+    }
+
+    private void resizeCamera(){
+        if(cameraPanel==null||cameraPicture==null)return;
+        boolean full=cameraSize==2;
+        int width=cameraWindowWidth();
+        cameraPanel.setLayoutParams(lp(full?-1:width,full?-1:-2,
+            full?Gravity.FILL:Gravity.TOP|Gravity.END,0,full?0:dp(cameraSize==1?57:76),full?0:dp(32),0));
+        cameraStack.setLayoutParams(new FrameLayout.LayoutParams(-1,full?-1:-2));
+        cameraPicture.setLayoutParams(new LinearLayout.LayoutParams(-1,full?0:Math.max(dp(90),(width-dp(12))*9/16),full?1f:0f));
+        cameraSizeControl.setText(cameraSize==0?"Powiększ":cameraSize==1?"Pełny\nekran":"Zmniejsz");
+        // Preserve the attached video surface/player while resizing. Do not reconnect.
+        cameraPanel.requestLayout();
+        winterView.setRunning(resumed&&winterEnabled&&!full);
+    }
+
+    private interface CameraOperation { String execute(ImouLocalControls control)throws Exception; }
+    private void cameraCommand(String address,CameraOperation action){
+        if(cameraCommandBusy){
+            Toast.makeText(this,"Trwa poprzednie polecenie kamery.",Toast.LENGTH_SHORT).show();return;
+        }
+        if(cameraPanel==null||cameraCommands.isShutdown())return;
+        cameraCommandBusy=true;
+        final int generation=cameraGeneration;
+        cameraActionStatus.setText("Wysyłam polecenie ONVIF…");
+        cameraCommands.execute(()->{
+            String result;
+            try{
+                String authority=Uri.parse(address).getEncodedAuthority();
+                if(localControl==null||!java.util.Objects.equals(localAuthority,authority)){
+                    localControl=new ImouLocalControls(address);localAuthority=authority;
+                }
+                result=action.execute(localControl);
+            }catch(java.net.SocketTimeoutException e){
+                result="ONVIF: brak odpowiedzi kamery.";
+            }catch(Exception e){
+                result="ONVIF: polecenie niedostępne lub odrzucone. Sprawdź obsługę i logowanie.";
+            }
+            final String feedback=result;
+            runOnUiThread(()->{
+                cameraCommandBusy=false;
+                if(generation!=cameraGeneration||cameraPanel==null)return;
+                cameraActionStatus.setText(feedback);
+                Toast.makeText(this,feedback,Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
+    private void cameraMove(String address,float x,float y){
+        cameraCommand(address,c->{c.move(x,y);return "Wysłano krótki ruch obiektywu 1 (ONVIF).";});
+    }
+    private void sirenDialog(String address){
+        new AlertDialog.Builder(this).setTitle("Syrena Imou")
+          .setMessage("Głośny alarm. Sterowanie zadziała tylko, jeśli kamera udostępnia lokalne komendy syreny. Test trwa około 3 sekund, po czym aplikacja wyśle STOP.")
+          .setNegativeButton("Anuluj",null)
+          .setNeutralButton("Wyłącz",(d,w)->cameraCommand(address,c->c.siren(false)?
+              "Syrena: wysłano WYŁ.":"Syrena: brak lokalnej obsługi. Użyj Imou Life."))
+          .setPositiveButton("Włącz na 3 s",(d,w)->cameraCommand(address,c->{
+              if(!c.siren(true))return "Syrena: brak lokalnej obsługi. Użyj Imou Life.";
+              boolean stopped=false;
+              try{Thread.sleep(3000);}finally{try{stopped=c.siren(false);}catch(Exception ignored){}}
+              return stopped?"Syrena: wysłano test i STOP.":"Nie potwierdzono STOP — wyłącz syrenę w Imou Life.";
+          })).show();
+    }
+    private void lightDialog(String address){
+        new AlertDialog.Builder(this).setTitle("Biały reflektor Imou")
+          .setMessage("Aplikacja sprawdzi, czy kamera udostępnia lokalne komendy reflektora. Nie zmienia ustawień noktowizji ani innych alarmów.")
+          .setNegativeButton("Anuluj",null)
+          .setNeutralButton("Wyłącz",(d,w)->cameraCommand(address,c->c.switchLight(false)?
+            "Reflektor: wysłano WYŁ.":"Reflektor: brak lokalnej obsługi. Użyj Imou Life."))
+          .setPositiveButton("Włącz",(d,w)->cameraCommand(address,c->c.switchLight(true)?
+            "Reflektor: wysłano WŁ.":"Reflektor: brak lokalnej obsługi. Użyj Imou Life.")).show();
     }
 
     private void startVlc(String address,int generation) {
@@ -1082,7 +1209,7 @@ public class MainActivity extends Activity {
                             break;
                         case MediaPlayer.Event.EndReached:
                             cameraMessage.setVisibility(View.VISIBLE);
-                            cameraMessage.setText("Strumień zakończony. Wybierz Połącz ponownie.");
+                            cameraMessage.setText("Strumień zakończony. Zamknij i ponownie otwórz Kamery.");
                             break;
                     }
                 });
@@ -1133,8 +1260,10 @@ public class MainActivity extends Activity {
             cameraPanel=null;
             if(hadFocus&&cameraAnchor!=null&&resumed)cameraAnchor.requestFocus();
         }
-        cameraMessage=null;cameraStatus=null;
+        cameraMessage=null;cameraStatus=null;cameraActionStatus=null;
+        cameraStack=null;cameraPicture=null;cameraSizeControl=null;
         cameraVideoOutput=false;
+        if(winterView!=null)winterView.setRunning(resumed&&winterEnabled);
     }
 
     // ---------------------------------------------------------------- inputs
@@ -1430,6 +1559,10 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if(cameraPanel != null && e.getKeyCode()==KeyEvent.KEYCODE_MENU) {
+            if(e.getAction()==KeyEvent.ACTION_UP && cameraSizeControl!=null)cameraSizeControl.performClick();
+            return true;
+        }
         // Do not open the inputs popup over the live holiday controls.
         if (christmasBar != null && e.getKeyCode() == KeyEvent.KEYCODE_MENU) return true;
         // Menu key on the remote opens the Inputs dropdown.
