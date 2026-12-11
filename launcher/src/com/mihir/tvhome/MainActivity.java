@@ -6,7 +6,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.net.Uri;
 import android.widget.EditText;
-import android.widget.VideoView;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.util.VLCVideoLayout;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import android.widget.Toast;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -113,7 +118,13 @@ public class MainActivity extends Activity {
     private TextView christmasAnchor;
     private final List<TextView> christmasButtons = new ArrayList<>();
     private FrameLayout cameraPanel;
-    private VideoView cameraVideo;
+    private LibVLC cameraEngine;
+    private MediaPlayer cameraPlayer;
+    private VLCVideoLayout cameraLayout;
+    private TextView cameraMessage, cameraStatus;
+    private int cameraGeneration;
+    private boolean cameraVideoOutput, cameraSoftware, cameraSound;
+    private View cameraAnchor;
     private WinterView winterView;
     private boolean winterEnabled, snowEnabled, nightEnabled, santaEnabled, lightsEnabled, treeEnabled, extraChristmas;
     private boolean resumed;
@@ -490,7 +501,10 @@ public class MainActivity extends Activity {
             words.addView(glyph);
             words.addView(name, llp(-1, -2, dp(4), dp(3), dp(4), 0));
             card.addView(words, new FrameLayout.LayoutParams(-1, -1));
-            if (app.label.equals("Kamery")) card.setOnLongClickListener(v -> { configureCamera(); return true; });
+            if (app.label.equals("Kamery")) {
+                cameraAnchor = card;
+                card.setOnLongClickListener(v -> { configureCamera(); return true; });
+            }
         } else if (app.isBanner) {
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
             card.addView(img, new FrameLayout.LayoutParams(-1, -1));
@@ -853,7 +867,7 @@ public class MainActivity extends Activity {
         url.setText(getPreferences(MODE_PRIVATE).getString("camera_rtsp", ""));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Kamera Imou")
-                .setMessage("Wpisz lokalny adres RTSP strumienia H.264. Adres jest zapisywany tylko na tym telewizorze. Przytrzymaj OK na kafelku Kamery, aby go zmienić.")
+                .setMessage("Wpisz lokalny adres RTSP (H.264 lub H.265). Adres jest zapisywany tylko na tym telewizorze. Przytrzymaj OK na kafelku Kamery, aby go zmienić.")
                 .setView(url)
                 .setNegativeButton("Anuluj", null)
                 .setNeutralButton("Usuń adres", (d, w) -> getPreferences(MODE_PRIVATE).edit().remove("camera_rtsp").apply())
@@ -880,83 +894,247 @@ public class MainActivity extends Activity {
         else showCamera(address);
     }
 
-    private void showCamera(String address) {
+    private TextView cameraControl(String label, Runnable action) {
+        TextView v=text(10.5f,"sans-serif-medium",Color.WHITE);
+        v.setText(label);
+        v.setGravity(Gravity.CENTER);
+        v.setId(View.generateViewId());
+        v.setFocusable(true);
+        v.setClickable(true);
+        v.setMaxLines(2);
+        v.setOnClickListener(w->action.run());
+        v.setOnFocusChangeListener((w,focused)->styleCameraControl(v,focused));
+        styleCameraControl(v,false);
+        return v;
+    }
+
+    private void styleCameraControl(TextView v,boolean focused) {
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(focused?0xFFF2D590:0xFF263B49);
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1),focused?0xFFFFF3CE:0xFF415464);
+        v.setBackground(bg);
+        v.setTextColor(focused?0xFF182620:Color.WHITE);
+    }
+
+    private void switchCameraVariant(String address,String parameter,String value,int focusIndex) {
+        Uri old=Uri.parse(address);
+        if(!"/cam/realmonitor".equals(old.getPath())) {
+            Toast.makeText(this,"Zmiana kanału lub jakości jest dostępna dla standardowego adresu Imou.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Uri.Builder builder=old.buildUpon().clearQuery();
+        for(String key:old.getQueryParameterNames()) {
+            if(!key.equals(parameter)) for(String item:old.getQueryParameters(key)) builder.appendQueryParameter(key,item);
+        }
+        builder.appendQueryParameter(parameter,value);
+        String updated=builder.build().toString();
+        getPreferences(MODE_PRIVATE).edit().putString("camera_rtsp",updated).apply();
+        showCamera(updated,focusIndex);
+    }
+
+    private void showCamera(String address) { showCamera(address,0); }
+
+    private void showCamera(String address,int focusIndex) {
         closeCamera();
-        int width = Math.min(dp(320), getResources().getDisplayMetrics().widthPixels / 3);
-        cameraPanel = new FrameLayout(this);
+        final int generation=++cameraGeneration;
+        final Uri uri=Uri.parse(address);
+        cameraSoftware=getPreferences(MODE_PRIVATE).getBoolean("camera_software",false);
+        cameraSound=getPreferences(MODE_PRIVATE).getBoolean("camera_sound",false);
+        cameraVideoOutput=false;
+        int width=Math.min(dp(370),getResources().getDisplayMetrics().widthPixels*36/100);
+        cameraPanel=new FrameLayout(this);
         cameraPanel.setFocusable(false);
-        cameraPanel.setBackgroundColor(0xF0111720);
-        cameraPanel.setPadding(dp(6), dp(6), dp(6), dp(6));
-        LinearLayout stack = new LinearLayout(this);
+        cameraPanel.setPadding(dp(6),dp(6),dp(6),dp(6));
+        GradientDrawable panel=new GradientDrawable();
+        panel.setColor(0xF5111720);panel.setCornerRadius(dp(9));panel.setStroke(dp(1),0x99758691);
+        cameraPanel.setBackground(panel);
+        LinearLayout stack=new LinearLayout(this);
         stack.setOrientation(LinearLayout.VERTICAL);
-        cameraPanel.addView(stack, new FrameLayout.LayoutParams(-1, -2));
-        FrameLayout picture = new FrameLayout(this);
-        stack.addView(picture, new LinearLayout.LayoutParams(-1, (width - dp(12)) * 9 / 16));
-        VideoView video = new VideoView(this);
-        cameraVideo = video;
+        cameraPanel.addView(stack,new FrameLayout.LayoutParams(-1,-2));
+        String channel=uri.getQueryParameter("channel");
+        if(channel==null)channel="1";
+        final String selectedChannel=channel;
+        final boolean hd="0".equals(uri.getQueryParameter("subtype"));
+        TextView heading=text(11.5f,"sans-serif-medium",0xFFFFE6A8);
+        heading.setText("IMOU   •   Obiektyw "+selectedChannel+"   •   "+(hd?"HD":"SD"));
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        stack.addView(heading,new LinearLayout.LayoutParams(-1,dp(22)));
+
+        FrameLayout picture=new FrameLayout(this);
+        picture.setBackgroundColor(Color.BLACK);
+        stack.addView(picture,new LinearLayout.LayoutParams(-1,(width-dp(12))*9/16));
+        VLCVideoLayout video=new VLCVideoLayout(this);
         video.setFocusable(false);
         video.setFocusableInTouchMode(false);
-        picture.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        TextView message = text(12, "sans-serif-medium", Color.WHITE);
-        message.setGravity(Gravity.CENTER);
-        message.setBackgroundColor(0xD0111720);
-        message.setText("Łączenie z kamerą…");
-        picture.addView(message, new FrameLayout.LayoutParams(-1, -1));
-        TextView status = text(11, "sans-serif-medium", Color.WHITE);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setText("Imou   ·   Wstecz: zamknij");
-        stack.addView(status, new LinearLayout.LayoutParams(-1, dp(24)));
-        hero.addView(cameraPanel, lp(width, -2, Gravity.TOP | Gravity.END, 0, dp(82), dp(48), 0));
-        cameraPanel.bringToFront();
-        video.setOnPreparedListener(mp -> {
-            if (cameraVideo != video) return;
-            mp.setVolume(0f, 0f);
-            message.setVisibility(View.GONE);
-            status.setText("●  Imou LIVE   ·   Wstecz: zamknij");
-            video.start();
+        cameraLayout=video;
+        picture.addView(video,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        cameraMessage=text(12,"sans-serif-medium",Color.WHITE);
+        cameraMessage.setGravity(Gravity.CENTER);
+        cameraMessage.setPadding(dp(8),dp(4),dp(8),dp(4));
+        cameraMessage.setBackgroundColor(0xE0111720);
+        cameraMessage.setText("Sprawdzam połączenie z kamerą…");
+        picture.addView(cameraMessage,new FrameLayout.LayoutParams(-1,-1));
+        cameraStatus=text(10,"sans-serif",0xFFDCE4E7);
+        cameraStatus.setGravity(Gravity.CENTER_VERTICAL);
+        cameraStatus.setMaxLines(2);
+        cameraStatus.setText("TCP: sprawdzanie • RTSP/TCP");
+        stack.addView(cameraStatus,new LinearLayout.LayoutParams(-1,dp(31)));
+        LinearLayout controls=new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        stack.addView(controls,new LinearLayout.LayoutParams(-1,-2));
+
+        TextView lens=cameraControl("Obiektyw\n"+selectedChannel,
+            ()->switchCameraVariant(address,"channel","2".equals(selectedChannel)?"1":"2",0));
+        TextView quality=cameraControl(hd?"Jakość\nHD":"Jakość\nSD",
+            ()->switchCameraVariant(address,"subtype",hd?"1":"0",1));
+        TextView decoder=cameraControl(cameraSoftware?"Dekoder\nSW":"Dekoder\nHW",()->{
+            getPreferences(MODE_PRIVATE).edit().putBoolean("camera_software",!cameraSoftware).apply();
+            showCamera(address,2);
         });
-        video.setOnErrorListener((mp, what, extra) -> {
-            if (cameraVideo == video) {
-                message.setVisibility(View.VISIBLE);
-                message.setText("Brak obrazu. Sprawdź adres, hasło i H.264.");
-                status.setText("Imou   ·   Przytrzymaj OK: ustawienia");
-                video.stopPlayback();
-            }
-            return true;
+        TextView sound=cameraControl(cameraSound?"Dźwięk\nWŁ.":"Dźwięk\nWYŁ.",()->{
+            cameraSound=!cameraSound;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("camera_sound",cameraSound).apply();
+            if(cameraPlayer!=null)cameraPlayer.setVolume(cameraSound?100:0);
+            View focused=getCurrentFocus();
+            if(focused instanceof TextView)((TextView)focused).setText(cameraSound?"Dźwięk\nWŁ.":"Dźwięk\nWYŁ.");
         });
-        video.setOnCompletionListener(mp -> {
-            if (cameraVideo == video) {
-                message.setVisibility(View.VISIBLE);
-                message.setText("Strumień zakończony. Zamknij i otwórz ponownie.");
-            }
-        });
-        try {
-            video.setVideoURI(Uri.parse(address));
-            video.start();
-        } catch (RuntimeException e) {
-            message.setText("Nie udało się otworzyć strumienia RTSP.");
+        TextView retry=cameraControl("Połącz\nponownie",()->showCamera(address,4));
+        TextView exit=cameraControl("Zamknij\n×",()->closeCamera());
+        TextView[] buttons={lens,quality,decoder,sound,retry,exit};
+        for(int i=0;i<buttons.length;i++){
+            TextView v=buttons[i];
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(38),1f);
+            params.setMargins(dp(1),0,dp(1),0);controls.addView(v,params);
+            v.setNextFocusLeftId(buttons[Math.max(0,i-1)].getId());
+            v.setNextFocusRightId(buttons[Math.min(buttons.length-1,i+1)].getId());
+            v.setNextFocusUpId(v.getId());v.setNextFocusDownId(v.getId());
         }
-        handler.postDelayed(() -> {
-            if (cameraVideo == video && message.isShown() && !video.isPlaying()) {
-                video.stopPlayback();
-                message.setText("Brak połączenia. Sprawdź RTSP lub przytrzymaj OK na kafelku.");
-            }
-        }, 15000);
+        hero.addView(cameraPanel,lp(width,-2,Gravity.TOP|Gravity.END,0,dp(76),dp(48),0));
+        cameraPanel.bringToFront();
+        buttons[Math.max(0,Math.min(focusIndex,buttons.length-1))].requestFocus();
+
+        final String host=uri.getHost();
+        final int port=uri.getPort()>0?uri.getPort():554;
+        if(host==null) { cameraMessage.setText("Niepoprawny adres kamery."); return; }
+        // Check the configured camera only, without credentials or network scanning.
+        new Thread(()->{
+            boolean connected=false;
+            try(Socket socket=new Socket()){
+                socket.connect(new InetSocketAddress(host,port),3500);connected=true;
+            }catch(java.io.IOException | RuntimeException ignored){}
+            final boolean ok=connected;
+            runOnUiThread(()->{
+                if(generation!=cameraGeneration||cameraPanel==null||!resumed)return;
+                cameraStatus.setText(ok?"TCP: OK • RTSP/TCP":"TCP: brak połączenia");
+                if(!ok){
+                    cameraMessage.setText("TV nie łączy się z portem kamery. Sprawdź Wi-Fi, podsieci i port 554.");
+                    return;
+                }
+                startVlc(address,generation);
+            });
+        },"camera-port-test").start();
+    }
+
+    private void startVlc(String address,int generation) {
+        try {
+            ArrayList<String> options=new ArrayList<>(Arrays.asList("--rtsp-tcp","--network-caching=900","--no-video-title-show","--quiet"));
+            cameraEngine=new LibVLC(this,options);
+            MediaPlayer player=new MediaPlayer(cameraEngine);
+            cameraPlayer=player;
+            player.attachViews(cameraLayout,null,false,true);
+            Media media=new Media(cameraEngine,Uri.parse(address));
+            try {
+                media.setHWDecoderEnabled(!cameraSoftware,false);
+                media.addOption(":rtsp-tcp");
+                media.addOption(":network-caching=900");
+                player.setMedia(media);
+            } finally { media.release(); }
+            player.setEventListener(event->{
+                final int type=event.type;
+                final int voutCount=type==MediaPlayer.Event.Vout?event.getVoutCount():0;
+                runOnUiThread(()->{
+                    if(generation!=cameraGeneration||cameraPlayer!=player||cameraPanel==null)return;
+                    switch(type){
+                        case MediaPlayer.Event.Opening:
+                            cameraMessage.setVisibility(View.VISIBLE);
+                            cameraMessage.setText("TCP działa. Otwieram RTSP…");
+                            break;
+                        case MediaPlayer.Event.Playing:
+                            player.setVolume(cameraSound?100:0);
+                            updateCameraDiagnostics(player);
+                            if(!cameraVideoOutput){cameraMessage.setVisibility(View.VISIBLE);cameraMessage.setText("Strumień odtwarzany. Czekam na wideo…");}
+                            break;
+                        case MediaPlayer.Event.Vout:
+                            cameraVideoOutput=voutCount>0;
+                            updateCameraDiagnostics(player);
+                            if(cameraVideoOutput)cameraMessage.setVisibility(View.GONE);
+                            break;
+                        case MediaPlayer.Event.ESAdded:
+                        case MediaPlayer.Event.ESSelected:
+                            updateCameraDiagnostics(player);
+                            break;
+                        case MediaPlayer.Event.EncounteredError:
+                            cameraVideoOutput=false;
+                            cameraMessage.setVisibility(View.VISIBLE);
+                            cameraMessage.setText("TCP działa, ale odtwarzacz zgłosił błąd RTSP. Sprawdź kanał, hasło lub dekoder.");
+                            cameraStatus.setText("TCP: OK • RTSP/VLC: błąd");
+                            break;
+                        case MediaPlayer.Event.EndReached:
+                            cameraMessage.setVisibility(View.VISIBLE);
+                            cameraMessage.setText("Strumień zakończony. Wybierz Połącz ponownie.");
+                            break;
+                    }
+                });
+            });
+            cameraMessage.setText("TCP działa. Łączenie przez LibVLC…");
+            player.play();
+            player.setVolume(cameraSound?100:0);
+            handler.postDelayed(()->{
+                if(generation!=cameraGeneration||cameraPlayer!=player||cameraVideoOutput||cameraPanel==null)return;
+                updateCameraDiagnostics(player);
+                cameraMessage.setVisibility(View.VISIBLE);
+                if(player.getVideoTracksCount()>0)cameraMessage.setText("Wykryto wideo, lecz brak wyjścia obrazu. Spróbuj zmienić HW/SW lub HD/SD.");
+                else cameraMessage.setText("Brak wykrytej ścieżki wideo. Spróbuj drugiego obiektywu lub SD.");
+            },14000);
+        } catch(RuntimeException | LinkageError failure) {
+            cameraMessage.setVisibility(View.VISIBLE);
+            cameraMessage.setText("Nie udało się uruchomić LibVLC na tym urządzeniu.");
+            cameraStatus.setText("TCP: OK • silnik VLC: błąd");
+            releaseCameraPlayer();
+        }
+    }
+
+    private void updateCameraDiagnostics(MediaPlayer player) {
+        int videos=player.getVideoTracksCount(), audios=player.getAudioTracksCount();
+        cameraStatus.setText("TCP: OK • Wideo: "+Math.max(0,videos)+" • Audio: "+Math.max(0,audios)
+            +"\n"+(cameraVideoOutput?"Wyjście obrazu aktywne":"Brak wyjścia wideo")+" • "+(cameraSoftware?"SW":"HW"));
+    }
+
+    private void releaseCameraPlayer() {
+        MediaPlayer player=cameraPlayer;
+        LibVLC engine=cameraEngine;
+        cameraPlayer=null;cameraEngine=null;cameraLayout=null;
+        if(player!=null){
+            try{player.setEventListener(null);player.detachViews();}catch(RuntimeException ignored){}
+        }
+        if(player!=null||engine!=null)new Thread(()->{
+            if(player!=null){try{player.stop();}catch(RuntimeException ignored){}try{player.release();}catch(RuntimeException ignored){}}
+            if(engine!=null)try{engine.release();}catch(RuntimeException ignored){}
+        },"camera-release").start();
     }
 
     private void closeCamera() {
-        VideoView video = cameraVideo;
-        cameraVideo = null;
-        if (video != null) {
-            video.setOnPreparedListener(null);
-            video.setOnErrorListener(null);
-            video.setOnCompletionListener(null);
-            video.stopPlayback();
-        }
-        if (cameraPanel != null) {
+        ++cameraGeneration;
+        releaseCameraPlayer();
+        if(cameraPanel!=null){
+            boolean hadFocus=cameraPanel.hasFocus();
             hero.removeView(cameraPanel);
-            cameraPanel = null;
+            cameraPanel=null;
+            if(hadFocus&&cameraAnchor!=null&&resumed)cameraAnchor.requestFocus();
         }
+        cameraMessage=null;cameraStatus=null;
+        cameraVideoOutput=false;
     }
 
     // ---------------------------------------------------------------- inputs
